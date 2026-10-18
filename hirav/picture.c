@@ -28,6 +28,7 @@
 // The glyphs are the //e's video ROM (the IIgs's character set), 7 x 8, each
 // row twice, 40 columns each dot twice.
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "emulator.h"
 #include "emulator_mmio.h"
@@ -76,6 +77,28 @@ static uint32_t		s_frame_sig[BUFFERS];		// the mode, page and border it was draw
 static uint32_t		s_text_sig[24];
 static uint32_t		s_palette_sig = 1;
 
+// Super Hi-Res, exactly: a copy of what the screen (and the SCBs, and the
+// palette RAM) held when last looked at, the frame each row last changed, and
+// the frame each buffer last drew it -- a row compared a word at a time
+// (heap: a dynamic program's .bss is in its image)
+static uint8_t *	s_shr_last;					// 200 x 160
+static uint8_t		s_scb_last[200];
+static uint32_t		s_shr_changed[200];
+static uint32_t		s_shr_drawn[BUFFERS][200];
+static uint32_t		s_pic_frame = 1;
+static uint8_t		s_pal_last[512];
+static int			s_pal_mode = -1;			// what s_palette_sig / s_pal_last were taken in
+
+static int
+differs(const uint8_t *a, const uint8_t *b, unsigned words)
+{
+	const uint32_t *x = (const uint32_t *)a, *y = (const uint32_t *)b;
+	for (unsigned i = 0; i < words; i++)
+		if (x[i] != y[i])
+			return 1;
+	return 0;
+}
+
 // Super Hi-Res: a byte to its 4 canvas pixels (one word), before the palette
 static uint32_t		s_shr320[256], s_shr640[256];
 
@@ -109,6 +132,16 @@ clemv_picture_setup(
 	}
 	memset(s_row_sig, 0xff, sizeof(s_row_sig));
 	memset(s_frame_sig, 0xff, sizeof(s_frame_sig));
+	if (!s_shr_last)
+		s_shr_last = calloc(200, 160);
+	memset(s_scb_last, 0, sizeof(s_scb_last));
+	if (s_shr_last)
+		memset(s_shr_last, 0, 200 * 160);
+	s_pic_frame = 1;
+	for (unsigned y = 0; y < 200; y++)
+		s_shr_changed[y] = 1;
+	memset(s_shr_drawn, 0, sizeof(s_shr_drawn));
+	s_pal_mode = -1;
 	memset(s_text_sig, 0xff, sizeof(s_text_sig));
 }
 
@@ -259,16 +292,21 @@ clemv_picture(
 	const unsigned border_c = mmio->dev_rtc.ctl_c034 & 0x0f;
 	int changed = 0;
 
-	// The palette: the palette RAM, or the Apple II modes' colours
-	uint32_t pal_sig = 2166136261u;
+	// The palette: the palette RAM (compared with its copy), or the Apple II
+	// modes' colours (by mode and border)
+	++s_pic_frame;
+	int pal_new;
 	if (mode == MODE_SHR) {
-		pal_sig = sig_of(e1 + 0x9e00, 512, pal_sig);
+		pal_new = s_pal_mode != MODE_SHR || differs(e1 + 0x9e00, s_pal_last, 128);
+		if (pal_new)
+			memcpy(s_pal_last, e1 + 0x9e00, 512);
 	} else {
-		pal_sig = sig_of((const uint8_t *)&mode, sizeof(mode), pal_sig);
-		pal_sig = sig_of((const uint8_t *)&border_c, sizeof(border_c), pal_sig);
-	}
-	if (pal_sig != s_palette_sig) {
+		const uint32_t pal_sig = (uint32_t)mode * 16 + border_c;
+		pal_new = s_pal_mode != mode || pal_sig != s_palette_sig;
 		s_palette_sig = pal_sig;
+	}
+	s_pal_mode = mode;
+	if (pal_new) {
 		changed = 1;
 		if (mode == MODE_SHR) {
 			for (unsigned i = 0; i < 256; i++) {
@@ -298,15 +336,21 @@ clemv_picture(
 	if (frame_sig != s_frame_sig[buffer]) {
 		s_frame_sig[buffer] = frame_sig;
 		memset(s_row_sig[buffer], 0xff, sizeof(s_row_sig[buffer]));
+		memset(s_shr_drawn[buffer], 0, sizeof(s_shr_drawn[buffer]));
 		if (mode != MODE_SHR)
 			border(canvas, stride);
 	}
 
 	if (mode == MODE_SHR) {
 		for (unsigned y = 0; y < 200; y++) {
-			const uint32_t sig = sig_of(e1 + 0x2000 + y * 160, 160, 2166136261u ^ e1[0x9d00 + y]);
-			if (sig != s_row_sig[buffer][y]) {
-				s_row_sig[buffer][y] = sig;
+			const uint8_t *src = e1 + 0x2000 + y * 160;
+			if (s_shr_last && (e1[0x9d00 + y] != s_scb_last[y] || differs(src, s_shr_last + y * 160, 40))) {
+				memcpy(s_shr_last + y * 160, src, 160);
+				s_scb_last[y] = e1[0x9d00 + y];
+				s_shr_changed[y] = s_pic_frame;
+			}
+			if (!s_shr_last || s_shr_drawn[buffer][y] < s_shr_changed[y]) {
+				s_shr_drawn[buffer][y] = s_pic_frame;
 				shr_row(canvas, stride, e1, y);
 			}
 		}

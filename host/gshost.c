@@ -34,10 +34,11 @@ void srand(unsigned seed) { s_rand = seed; }
 
 static void say(const char * s) { fprintf(stderr, "%s\n", s); }
 
-// The window's surfaces, here in memory: the canvas (one buffer, drawn every
-// frame as the app's three are in turn), its palette, the text layer.
+// The window's surfaces, here in memory: the canvas (three buffers, drawn in
+// turn as the app's are), its palette, the text layer.
 #define TEXT_STRIDE 96
-static uint8_t s_canvas[CLEMV_W * CLEMV_H];
+static uint8_t s_canvases[3][CLEMV_W * CLEMV_H];
+static uint8_t * s_canvas = s_canvases[0];		// the one last drawn
 static uint32_t s_palette[256];
 static uint8_t s_text[CLEMV_TEXT_LINES * TEXT_STRIDE * CLEMV_TEXT_H];
 static uint32_t s_pals[CLEMV_TEXT_LINES * 8];
@@ -119,6 +120,7 @@ int main(int argc, char ** argv)
 	//   F:p:BANK:ADDR:V a byte poked (hex)
 	//   F:j:X:Y:B       joystick 0 (paddles 0-1023, buttons)
 	const int nohash = getenv("GSHOST_NOHASH") != NULL;
+	const int pichash = getenv("GSHOST_PICHASH") != NULL;
 	static char input[4096];
 	snprintf(input, sizeof input, "%s", getenv("GSHOST_INPUT") ? getenv("GSHOST_INPUT") : "");
 	for (int i = 0; i < frames; i++) {
@@ -153,7 +155,19 @@ int main(int argc, char ** argv)
 		clemv_frame();
 		// GSHOST_NOHASH: no per-frame hashes (for profiling the machine alone)
 		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
+		s_canvas = s_canvases[i % 3];
 		clemv_draw(s_canvas, CLEMV_W, (unsigned)i, s_palette);
+		// GSHOST_PICHASH: a column more, the picture's hash (canvas, palette, text)
+		if (txt && pichash) {
+			uint32_t h = 2166136261u;
+			const uint32_t * w = (const uint32_t *)s_canvas;
+			for (unsigned k = 0; k < sizeof s_canvases[0] / 4; k++) h = (h ^ w[k]) * 16777619u;
+			for (unsigned k = 0; k < 256; k++) h = (h ^ s_palette[k]) * 16777619u;
+			w = (const uint32_t *)s_text;
+			for (unsigned k = 0; k < sizeof s_text / 4; k++) h = (h ^ w[k]) * 16777619u;
+			for (unsigned k = 0; k < sizeof s_pals / 4; k++) h = (h ^ s_pals[k]) * 16777619u;
+			fprintf(txt, "pic %d %08x\n", i, h);
+		}
 		if (snap && i % snap == snap - 1) {
 			char name[1100];
 			snprintf(name, sizeof name, "%s-%05d.ppm", out, i + 1);
