@@ -17,6 +17,22 @@ int clemv_init(const uint8_t * rom, unsigned ram_kb, void (*log)(const char *), 
 // One video frame: the machine run to its next vertical blank.
 void clemv_frame(void);
 
+// The sound the frames made: `n` samples (mono, 48 kHz; 800 a display
+// frame), the surplus dropped a sample at a time, a shortage the last held.
+void clemv_sound(int16_t * out, unsigned n);
+
+// A key of the ADB keyboard (CLEM_ADB_KEY_*: Apple's key codes) down or up,
+// with Caps Lock's state. The mouse: where it is on the canvas (CLEMV_W x
+// CLEMV_H) and its button -- the IIgs's own cursor follows it there.
+void clemv_key(unsigned adb, int down, int caps);
+void clemv_mouse(int x, int y, int button);
+
+// A disk into a drive: 0 and 1 the 3.5" drives (800K: .po, .2mg, .woz),
+// 2 and 3 the 5.25" (140K: .dsk/.do, .po, .2mg, .woz), `ext` the image's
+// extension (no dot). The image is nibblized into the drive's own buffer and
+// may go once this returns. Nonzero if the drive is full or the image wrong.
+int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * ext);
+
 // THE PICTURE (hirav/picture.c), on the GPU's surfaces:
 //   the canvas, CLEMV_W x CLEMV_H palette indices (INDEXED8), its palette;
 //   the text layer, CLEMV_TEXT_LINES lines of CLEMV_TEXT_W x CLEMV_TEXT_H at

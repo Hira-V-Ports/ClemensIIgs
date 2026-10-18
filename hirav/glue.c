@@ -7,6 +7,8 @@
 #include <string.h>
 #include "emulator.h"
 #include "emulator_mmio.h"
+#include "clem_2img.h"
+#include "clem_woz.h"
 #include "clemv_api.h"
 
 void (*hirav_compat_log)(const char *) = NULL;		// compat.c: printf's destination
@@ -17,6 +19,13 @@ static ClemensMMIO *	s_mmio;
 static void				(*s_log)(const char *);
 static uint32_t			s_steps;
 static uint32_t			s_audio_hash;
+
+// The sound, mono: what the frames made and the frontend has not yet taken.
+// A IIgs frame makes 801.07 samples at 48 kHz; a display frame takes 800.
+#define SOUND_FIFO 4096
+static int16_t			s_fifo[SOUND_FIFO];
+static unsigned			s_fifo_n;
+static int16_t			s_last;
 
 static uint32_t
 fnv(uint32_t h, const void *data, uint32_t n)
@@ -100,9 +109,81 @@ clemv_frame(void)
 	if (clemens_get_audio(&audio, s_mmio)) {
 		for (unsigned i = 0; i < audio.frame_count; i++) {
 			const unsigned at = (audio.frame_start + i) % audio.frame_total;
-			s_audio_hash = fnv(s_audio_hash, audio.data + at * audio.frame_stride, audio.frame_stride);
+			const float *lr = (const float *)(audio.data + at * audio.frame_stride);
+			s_audio_hash = fnv(s_audio_hash, lr, audio.frame_stride);
+			if (s_fifo_n < SOUND_FIFO) {
+				// both channels, each within +-1
+				const int v = (int)((lr[0] + lr[1]) * 16383.0f);
+				s_fifo[s_fifo_n++] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+			}
 		}
 		clemens_audio_next_frame(s_mmio, audio.frame_count);
+	}
+}
+
+void
+clemv_sound(
+		int16_t * out,
+		unsigned n)
+{
+	unsigned k = n < s_fifo_n ? n : s_fifo_n;
+	memcpy(out, s_fifo, k * sizeof(int16_t));
+	if (k)
+		s_last = s_fifo[k - 1];
+	for (unsigned i = k; i < n; i++)
+		out[i] = s_last;					// short: the last sample held
+	// what is left starts the next; past a few samples' slack, one or two go
+	// (the surplus is 1.07 a frame: a dropped sample is not heard)
+	unsigned drop = s_fifo_n - k > 64 ? (s_fifo_n - k > 128 ? 2 : 1) : 0;
+	if (k + drop > s_fifo_n)
+		drop = s_fifo_n - k;
+	memmove(s_fifo, s_fifo + k + drop, (s_fifo_n - k - drop) * sizeof(int16_t));
+	s_fifo_n -= k + drop;
+}
+
+void
+clemv_key(
+		unsigned adb,
+		int down,
+		int caps)
+{
+	struct ClemensInputEvent e;
+	memset(&e, 0, sizeof(e));
+	e.type = down ? kClemensInputType_KeyDown : kClemensInputType_KeyUp;
+	e.value_a = (int16_t)adb;
+	e.adb_key_toggle_mask = caps ? CLEM_ADB_KEYB_TOGGLE_CAPS_LOCK : 0;
+	clemens_input(s_mmio, &e);
+}
+
+void
+clemv_mouse(
+		int x,
+		int y,
+		int button)
+{
+	struct ClemensInputEvent e;
+	static int s_button;
+	memset(&e, 0, sizeof(e));
+	// canvas pixels to the screen's: Super Hi-Res's 320 or 640 by 200, or an
+	// Apple II mode's 280 (560) by 192 in its border
+	if (s_mmio->vgc.mode_flags & CLEM_VGC_SUPER_HIRES) {
+		const uint8_t *e1 = s_machine->mem.mega2_bank_map[1];
+		bool has640 = false;
+		for (unsigned r = 0; r < 200 && !has640; r++)
+			has640 = (e1[0x9d00 + r] & 0x80) != 0;
+		e.value_a = (int16_t)(has640 ? x : x / 2);
+		e.value_b = (int16_t)(y / 2);
+	} else {
+		e.value_a = (int16_t)((x - CLEMV_TEXT_X) / 2);
+		e.value_b = (int16_t)((y - CLEMV_TEXT_Y) / 2);
+	}
+	e.type = kClemensInputType_MouseMoveAbsolute;
+	clemens_input(s_mmio, &e);
+	if (button != s_button) {
+		s_button = button;
+		e.type = button ? kClemensInputType_MouseButtonDown : kClemensInputType_MouseButtonUp;
+		e.value_a = e.value_b = 1;
+		clemens_input(s_mmio, &e);
 	}
 }
 
@@ -143,6 +224,71 @@ uint32_t
 clemv_audio_hash(void)
 {
 	return s_audio_hash;
+}
+
+static bool
+ext_is(const char *ext, const char *a, const char *b)
+{
+	return ext && (!strcmp(ext, a) || !strcmp(ext, b));
+}
+
+int
+clemv_insert(
+		int drive,
+		const uint8_t * image,
+		uint32_t size,
+		const char * ext)
+{
+	static uint8_t *bits[kClemensDrive_Count];
+	if (drive < 0 || drive >= kClemensDrive_Count)
+		return 1;
+	const bool is35 = drive == kClemensDrive_3_5_D1 || drive == kClemensDrive_3_5_D2;
+	const unsigned disk_type = is35 ? CLEM_DISK_TYPE_3_5 : CLEM_DISK_TYPE_5_25;
+	const uint32_t bits_size = clem_disk_calculate_nib_storage_size(disk_type);
+	// the nibble buffer: once a drive, when it is first given a disk
+	if (!bits[drive]) {
+		bits[drive] = calloc(1, bits_size);
+		if (!bits[drive]) {
+			say("clemv: no memory for the disk's nibbles");
+			return 1;
+		}
+		clemens_assign_disk_buffer(s_mmio, drive, bits[drive], bits[drive] + bits_size);
+	}
+	struct ClemensNibbleDisk *disk = clemens_insert_disk(s_mmio, drive);
+	if (!disk) {
+		say("clemv: that drive already has a disk");
+		return 1;
+	}
+	disk->bits_data = bits[drive];
+	disk->bits_data_end = bits[drive] + bits_size;
+	bool ok = false;
+	if (ext_is(ext, "woz", "WOZ")) {
+		struct ClemensWOZDisk woz;
+		memset(&woz, 0, sizeof(woz));
+		woz.nib = disk;
+		int errc = 0;
+		clem_woz_unserialize(&woz, image, size, 2, &errc);
+		ok = errc == 0;
+	} else {
+		struct Clemens2IMGDisk d;
+		memset(&d, 0, sizeof(d));
+		if (ext_is(ext, "2mg", "2MG"))
+			ok = clem_2img_parse_header(&d, image, image + size);
+		else if (ext_is(ext, "po", "PO") || ext_is(ext, "hdv", "HDV"))
+			ok = clem_2img_generate_header(&d, CLEM_DISK_FORMAT_PRODOS, image, image + size, 0, 0);
+		else if (ext_is(ext, "dsk", "DSK") || ext_is(ext, "do", "DO"))
+			ok = clem_2img_generate_header(&d, CLEM_DISK_FORMAT_DOS, image, image + size, 0, 0);
+		if (ok) {
+			d.nib = disk;
+			ok = clem_2img_nibblize_data(&d);
+		}
+	}
+	if (!ok) {
+		clemens_eject_disk(s_mmio, drive);
+		say("clemv: that disk image would not load");
+		return 1;
+	}
+	return 0;
 }
 
 int clemv_picture(ClemensMachine *machine, ClemensMMIO *mmio, uint8_t *canvas, uint32_t stride,

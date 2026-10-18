@@ -87,6 +87,21 @@ int main(int argc, char ** argv)
 	char path[1024];
 	snprintf(path, sizeof path, "%s.txt", argc > 3 ? argv[3] : "gshost");
 	if (clemv_init(rom, 4096, say, getenv("GSHOST_VERBOSE") != NULL)) return 1;
+	// GSHOST_DISK=DRIVE:PATH (drive 0/1 3.5", 2/3 5.25"), several separated by ','
+	if (getenv("GSHOST_DISK")) {
+		char list[2048];
+		snprintf(list, sizeof list, "%s", getenv("GSHOST_DISK"));
+		for (char * item = strtok(list, ","); item; item = strtok(NULL, ",")) {
+			const int drive = item[0] - '0';
+			FILE * d = fopen(item + 2, "rb");
+			if (!d) { fprintf(stderr, "gshost: no %s\n", item + 2); return 1; }
+			static uint8_t image[4 << 20];
+			const size_t n = fread(image, 1, sizeof image, d);
+			fclose(d);
+			const char * dot = strrchr(item + 2, '.');
+			if (clemv_insert(drive, image, (uint32_t)n, dot ? dot + 1 : "")) return 1;
+		}
+	}
 	static uint8_t charrom[4096];
 	if (getenv("GSHOST_CHARROM")) {
 		FILE * c = fopen(getenv("GSHOST_CHARROM"), "rb");
