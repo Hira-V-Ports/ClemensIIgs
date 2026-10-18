@@ -16,9 +16,9 @@ void (*hirav_compat_log)(const char *) = NULL;		// compat.c: printf's destinatio
 int hirav_compat_verbose = 0;							// compat.c: printf heard at all
 
 #if defined(HIRAV)
-void hirav_mmio_catch_up(ClemensMMIO *mmio);	// emulator_mmio.c: before the host touches a device
+void hirav_mmio_catch_up(ClemensMMIO *mmio, unsigned mask);	// emulator_mmio.c: before the host touches a device
 #else
-#define hirav_mmio_catch_up(mmio)				// upstream's core (the reference) syncs every step
+#define hirav_mmio_catch_up(mmio, mask)				// upstream's core (the reference) syncs every step
 #endif
 
 static ClemensMachine *	s_machine;
@@ -159,7 +159,7 @@ clemv_key(
 	e.type = down ? kClemensInputType_KeyDown : kClemensInputType_KeyUp;
 	e.value_a = (int16_t)adb;
 	e.adb_key_toggle_mask = caps ? CLEM_ADB_KEYB_TOGGLE_CAPS_LOCK : 0;
-	hirav_mmio_catch_up(s_mmio);
+	hirav_mmio_catch_up(s_mmio, 0x3f);
 	clemens_input(s_mmio, &e);
 }
 
@@ -186,7 +186,7 @@ clemv_mouse(
 		e.value_b = (int16_t)((y - CLEMV_TEXT_Y) / 2);
 	}
 	e.type = kClemensInputType_MouseMoveAbsolute;
-	hirav_mmio_catch_up(s_mmio);
+	hirav_mmio_catch_up(s_mmio, 0x3f);
 	clemens_input(s_mmio, &e);
 	if (button != s_button) {
 		s_button = button;
@@ -208,7 +208,7 @@ clemv_paddle(
 	e.value_a = (int16_t)x;
 	e.value_b = (int16_t)y;
 	e.gameport_button_mask = buttons & CLEM_GAMEPORT_BUTTON_MASK_BUTTONS;	// joystick 0
-	hirav_mmio_catch_up(s_mmio);
+	hirav_mmio_catch_up(s_mmio, 0x3f);
 	clemens_input(s_mmio, &e);
 }
 
@@ -289,7 +289,7 @@ clemv_insert(
 		}
 		clemens_assign_disk_buffer(s_mmio, drive, bits[drive], bits[drive] + bits_size);
 	}
-	hirav_mmio_catch_up(s_mmio);
+	hirav_mmio_catch_up(s_mmio, 0x3f);
 	struct ClemensNibbleDisk *disk = clemens_insert_disk(s_mmio, drive);
 	if (!disk) {
 		say("clemv: that drive already has a disk");

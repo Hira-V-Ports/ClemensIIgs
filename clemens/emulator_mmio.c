@@ -495,6 +495,8 @@ bool clemens_is_mmio_initialized(const ClemensMMIO *mmio) {
 #define HIRAV_VGC_SCAN_DURATION clem_calc_clocks_step_from_ns(CLEM_VGC_HORIZ_SCAN_TIME_NS)
 #define HIRAV_ADB_STATE_CMD_DATA 1
 enum { HIRAV_VGC, HIRAV_IWM, HIRAV_SCC, HIRAV_SOUND, HIRAV_GAMEPORT, HIRAV_ADB };
+#define HIRAV_ALL    0x3fu
+#define HIRAV_IO_ANY 0x80u
 
 void clem_iwm_glu_sync_to(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay *drives,
                           clem_clocks_time_t ts); /* clem_iwm.c */
@@ -540,10 +542,27 @@ static void _hirav_schedule(ClemensMMIO *mmio, unsigned d, clem_clocks_duration_
                   (HIRAV_VGC_SCAN_DURATION - vgc->dt_scanline);
         break;
     }
-    case HIRAV_IWM:
-        if (!(mmio->dev_iwm.io_flags & CLEM_IWM_FLAG_DRIVE_ON))
-            due = HIRAV_NEVER;
+    case HIRAV_IWM: {
+        /* drive on, too: its bit cells are the same in one span, and only I/O
+           sees them (each IWM switch steps it to the access itself); but its
+           hold timer turns the drive off -- and the CPU's speed back up -- at
+           the first step end 70 * cells >= drive_hold_ns past (every clock a
+           multiple of 200, so no step truncates). A SmartPort device: every
+           step. */
+        const struct ClemensDeviceIWM *iwm = &mmio->dev_iwm;
+        due = HIRAV_NEVER;
+        if (iwm->io_flags & CLEM_IWM_FLAG_DRIVE_ON) {
+            if (iwm->drive_hold_ns > 0)
+                due = iwm->timer_1sec_disabled
+                          ? 0
+                          : iwm->cur_clocks_ts + (uint64_t)CLEM_CLOCKS_14MHZ_CYCLE *
+                                ((iwm->drive_hold_ns + CLEM_14MHZ_CYCLE_NS - 1) / CLEM_14MHZ_CYCLE_NS);
+            for (i = 0; i < CLEM_SMARTPORT_DRIVE_LIMIT; ++i)
+                if (mmio->active_drives.smartport[i].device.device_id != 0)
+                    due = 0;
+        }
         break;
+    }
     case HIRAV_SCC:
         if (!(mmio->dev_scc.channel[0].regs[CLEM_SCC_WR3_RECV_CONTROL] & CLEM_SCC_RX_ENABLE) &&
             !(mmio->dev_scc.channel[0].regs[CLEM_SCC_WR5_XMIT_CONTROL] & CLEM_SCC_TX_ENABLE) &&
@@ -586,9 +605,9 @@ static void _hirav_schedule(ClemensMMIO *mmio, unsigned d, clem_clocks_duration_
     mmio->hirav_due_ts[d] = due;
 }
 
-/* Every device to the clock of the last clemens_emulate_mmio: where upstream
-   has them while an instruction runs. Then they all sync at its end. */
-void hirav_mmio_catch_up(ClemensMMIO *mmio) {
+/* The devices in `mask` to the clock of the last clemens_emulate_mmio: where
+   upstream has them while an instruction runs. Then they sync at its end. */
+void hirav_mmio_catch_up(ClemensMMIO *mmio, unsigned mask) {
     struct ClemensClock clock;
     unsigned d;
     if (mmio->state_type != kClemensMMIOStateType_Active)
@@ -596,10 +615,44 @@ void hirav_mmio_catch_up(ClemensMMIO *mmio) {
     clock.ts = mmio->hirav_sync_ts;
     clock.ref_step = CLEM_CLOCKS_PHI0_CYCLE;
     for (d = 0; d <= HIRAV_ADB; ++d) {
-        if (mmio->hirav_last_ts[d] != clock.ts)
+        if ((mask >> d & 1) && mmio->hirav_last_ts[d] != clock.ts)
             _hirav_sync_device(mmio, d, &clock);
     }
-    mmio->hirav_dirty = true;
+    mmio->hirav_dirty |= mask | HIRAV_IO_ANY;
+}
+
+/* Which devices an I/O access at `addr` can reach, from the handlers
+   clem_mmio_read/write call for it (clem_mmio.c); every one where it is not
+   that plain. Card space reaches nothing with no card in the slots. */
+unsigned hirav_mmio_io_mask(ClemensMMIO *mmio, uint16_t addr, uint8_t flags) {
+    const unsigned r = addr & 0xff;
+    unsigned i;
+    if (flags & CLEM_OP_IO_CARD) {
+        for (i = 0; i < CLEM_CARD_SLOT_COUNT; ++i)
+            if (mmio->card_slot[i])
+                return HIRAV_ALL;
+        return 0;
+    }
+    if (r >= 0xe0 && r <= 0xef)
+        return 1u << HIRAV_IWM;                         /* the IWM's switches */
+    if (r == 0x31)
+        return 1u << HIRAV_IWM;                         /* the disk interface */
+    if (r <= 0x0f)                                      /* keyboard; memory map, 80 col */
+        return 1u << HIRAV_ADB | 1u << HIRAV_VGC;
+    if (r == 0x10 || (r >= 0x24 && r <= 0x27))
+        return 1u << HIRAV_ADB;                         /* strobe; ADB GLU */
+    if (r == 0x30)
+        return 1u << HIRAV_SOUND | 1u << HIRAV_VGC;     /* speaker, floating bus */
+    if (r >= 0x3c && r <= 0x3f)
+        return 1u << HIRAV_SOUND;                       /* sound GLU */
+    if (r >= 0x38 && r <= 0x3b)
+        return 1u << HIRAV_SCC;
+    if (r == 0x19 || r == 0x2e || r == 0x2f || (r >= 0x50 && r <= 0x57) ||
+        (r >= 0x80 && r <= 0x8f))
+        return 1u << HIRAV_VGC;                         /* counters, modes, floating bus */
+    if ((r >= 0x58 && r <= 0x67) || r == 0x70)
+        return 1u << HIRAV_ADB | 1u << HIRAV_GAMEPORT | 1u << HIRAV_VGC; /* AN, buttons, paddles */
+    return HIRAV_ALL;
 }
 #endif
 
@@ -639,7 +692,7 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
 
         mmio->state_type = kClemensMMIOStateType_Active;
 #if defined(HIRAV)
-        mmio->hirav_dirty = true; /* every device syncs at the next step */
+        mmio->hirav_dirty = HIRAV_ALL | HIRAV_IO_ANY; /* every device syncs at the next step */
 #endif
         return;
     }
@@ -656,7 +709,7 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     /* Hira-V: the gate is a function of the speed register, the IWM's drive
        flags and the steps, which only I/O changes -- or the IWM's own sync
        (its drive-off timer); otherwise it would set what it set last time */
-    const bool hirav_io = mmio->hirav_dirty;
+    const bool hirav_io = mmio->hirav_dirty != 0;
     bool hirav_iwm_synced = false;
     if (hirav_io)
 #endif
@@ -742,7 +795,7 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         for (i = 0; i <= HIRAV_ADB; ++i) {
             const bool due = i == HIRAV_ADB ? mmio->mega2_cycles >= mmio->hirav_adb_m2_due
                                             : clock.ts >= mmio->hirav_due_ts[i];
-            if (mmio->hirav_dirty || due) {
+            if ((mmio->hirav_dirty >> i & 1) || due) {
                 _hirav_sync_device(mmio, i, &clock);
                 _hirav_schedule(mmio, i, clock.ref_step);
                 if (i == HIRAV_IWM)
@@ -752,8 +805,8 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
                 next = mmio->hirav_due_ts[i];
         }
         mmio->hirav_next_due = next;
-        mmio->hirav_dirty = false;
     }
+    mmio->hirav_dirty = 0;
     (void)m2mem;
 #else
     clem_vgc_sync(&mmio->vgc, &clock, clem->mem.mega2_bank_map[0], clem->mem.mega2_bank_map[1]);
