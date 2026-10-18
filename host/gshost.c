@@ -1,0 +1,117 @@
+// gshost.c -- Clemens.app's machine built for the host: the reference the
+// app is held to, and the record every change to the core is checked against
+// (Hira-V; not part of Clemens). The same core and glue as the app.
+//
+//   cc -O2 -std=gnu11 -w -DHIRAV -IClemens/hirav -IClemens/clemens \
+//      Clemens/clemens/*.c Clemens/hirav/glue.c Clemens/host/gshost.c -o gshost
+//   ./gshost ROM FRAMES [OUT]
+//
+// ROM: ROM 3, 256 KiB (banks $FC-$FF). OUT.txt (default "gshost"): each
+// frame's state and sound hashes, and its CPU steps; OUT.ppm the last
+// picture, the canvas and the text layer over it (GSHOST_CHARROM: the //e's
+// video ROM; GSHOST_SNAP=N: OUT-FRAME.ppm every N frames).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include "clemv_api.h"
+
+// hirav/sys.cpp's calls, for the host
+int hirav_sys_open(const char * path, unsigned flags) { return open(path, (int)flags, 0644); }
+int hirav_sys_read(int fd, void * buf, unsigned n) { return (int)read(fd, buf, n); }
+int hirav_sys_write(int fd, const void * buf, unsigned n) { return (int)write(fd, buf, n); }
+long long hirav_sys_lseek(int fd, long long off, unsigned whence) { return lseek(fd, off, (int)whence); }
+int hirav_sys_close(int fd) { return close(fd); }
+const unsigned hirav_sys_rdonly = O_RDONLY, hirav_sys_wronly = O_WRONLY, hirav_sys_creat = O_CREAT,
+               hirav_sys_trunc = O_TRUNC;
+
+// The app's random numbers (hirav/compat.c), not the host's
+static uint32_t s_rand = 1;
+int rand(void) { s_rand = s_rand * 1103515245u + 12345u; return (int)((s_rand >> 16) & 0x7fff); }
+void srand(unsigned seed) { s_rand = seed; }
+
+static void say(const char * s) { fprintf(stderr, "%s\n", s); }
+
+// The window's surfaces, here in memory: the canvas (one buffer, drawn every
+// frame as the app's three are in turn), its palette, the text layer.
+#define TEXT_STRIDE 96
+static uint8_t s_canvas[CLEMV_W * CLEMV_H];
+static uint32_t s_palette[256];
+static uint8_t s_text[CLEMV_TEXT_LINES * TEXT_STRIDE * CLEMV_TEXT_H];
+static uint32_t s_pals[CLEMV_TEXT_LINES * 8];
+
+static uint32_t blend(uint32_t under, uint32_t over)
+{
+	const uint32_t a = over >> 24;
+	if (a == 255) return over;
+	if (a == 0) return under;
+	uint32_t out = 0xff000000u;
+	for (int s = 0; s < 24; s += 8) {
+		const uint32_t u = (under >> s) & 255, o = (over >> s) & 255;
+		out |= ((o * a + u * (255 - a)) / 255) << s;
+	}
+	return out;
+}
+
+static void write_ppm(const char * path)
+{
+	FILE * f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", CLEMV_W, CLEMV_H);
+	for (int y = 0; y < CLEMV_H; y++)
+		for (int x = 0; x < CLEMV_W; x++) {
+			uint32_t c = s_palette[s_canvas[y * CLEMV_W + x]];
+			const int tx = x - CLEMV_TEXT_X, ty = y - CLEMV_TEXT_Y;
+			if (tx >= 0 && tx < CLEMV_TEXT_W && ty >= 0 && ty < CLEMV_TEXT_LINES * CLEMV_TEXT_H) {
+				const int line = ty / CLEMV_TEXT_H, row = ty % CLEMV_TEXT_H;
+				const uint32_t * words = (const uint32_t *)(s_text + (line * CLEMV_TEXT_H + row) * TEXT_STRIDE);
+				const int bit = (words[tx >> 5] >> (tx & 31)) & 1;
+				c = blend(c, s_pals[line * 8 + bit]);
+			}
+			const uint8_t rgb[3] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16) };
+			fwrite(rgb, 1, 3, f);
+		}
+	fclose(f);
+}
+
+int main(int argc, char ** argv)
+{
+	if (argc < 3) { fprintf(stderr, "usage: gshost ROM FRAMES [OUT]\n"); return 2; }
+	FILE * f = fopen(argv[1], "rb");
+	static uint8_t rom[262144];
+	if (!f || fread(rom, 1, sizeof rom, f) != sizeof rom) { fprintf(stderr, "gshost: no ROM 3\n"); return 1; }
+	fclose(f);
+	const int frames = atoi(argv[2]);
+	char path[1024];
+	snprintf(path, sizeof path, "%s.txt", argc > 3 ? argv[3] : "gshost");
+	if (clemv_init(rom, 4096, say, getenv("GSHOST_VERBOSE") != NULL)) return 1;
+	static uint8_t charrom[4096];
+	if (getenv("GSHOST_CHARROM")) {
+		FILE * c = fopen(getenv("GSHOST_CHARROM"), "rb");
+		if (!c || fread(charrom, 1, sizeof charrom, c) != sizeof charrom) { fprintf(stderr, "gshost: no character ROM\n"); return 1; }
+		fclose(c);
+	}
+	clemv_picture_setup(s_text, TEXT_STRIDE, TEXT_STRIDE * CLEMV_TEXT_H, s_pals, charrom);
+	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
+	const char * out = argc > 3 ? argv[3] : "gshost";
+	FILE * txt = fopen(path, "w");
+	for (int i = 0; i < frames; i++) {
+		clemv_frame();
+		if (txt) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
+		clemv_draw(s_canvas, CLEMV_W, (unsigned)i, s_palette);
+		if (snap && i % snap == snap - 1) {
+			char name[1100];
+			snprintf(name, sizeof name, "%s-%05d.ppm", out, i + 1);
+			write_ppm(name);
+		}
+	}
+	if (txt) fclose(txt);
+	snprintf(path, sizeof path, "%s.ppm", out);
+	write_ppm(path);
+	static char text[24][41];
+	clemv_text40(text);
+	for (int r = 0; r < 24; r++) printf("|%s|\n", text[r]);
+	return 0;
+}

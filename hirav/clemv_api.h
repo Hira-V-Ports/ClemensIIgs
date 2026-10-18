@@ -1,0 +1,53 @@
+#pragma once
+// clemv_api.h -- the machine (hirav/glue.c, the Clemens core) as the frontend
+// (Clemens/clemens.cpp, freestanding) sees it (Hira-V; not part of Clemens).
+// Plain C: the two halves are built against different headers.
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The machine, an Apple IIgs, from ROM 3 (256 KiB: banks $FC-$FF, in order)
+// with `ram_kb` of RAM (a multiple of 64; 1024 the built-in, up to 8192).
+// The machine keeps a pointer to the ROM. `log` gets Clemens's messages if
+// `verbose`. Nonzero if the ROM or the memory is wrong.
+int clemv_init(const uint8_t * rom, unsigned ram_kb, void (*log)(const char *), int verbose);
+
+// One video frame: the machine run to its next vertical blank.
+void clemv_frame(void);
+
+// THE PICTURE (hirav/picture.c), on the GPU's surfaces:
+//   the canvas, CLEMV_W x CLEMV_H palette indices (INDEXED8), its palette;
+//   the text layer, CLEMV_TEXT_LINES lines of CLEMV_TEXT_W x CLEMV_TEXT_H at
+//   (CLEMV_TEXT_X, CLEMV_TEXT_Y), one bit a pixel, each line's palette
+//   [0] background, [1] ink (wm_text's layout: the window manager's memory).
+// clemv_picture_setup once, with the text layer and the //e's video ROM
+// (4 KiB, the character set); clemv_draw after each frame, into the canvas
+// buffer `buffer` (0-2: what it last showed is remembered, a row redrawn only
+// if it changed) -- nonzero if the palette changed (written to `palette`).
+#define CLEMV_W 640
+#define CLEMV_H 400
+#define CLEMV_TEXT_X 40
+#define CLEMV_TEXT_Y 8
+#define CLEMV_TEXT_W 560
+#define CLEMV_TEXT_H 16
+#define CLEMV_TEXT_LINES 24
+void clemv_picture_setup(uint8_t * text_bits, uint32_t text_stride, uint32_t text_line_bytes,
+                         uint32_t * text_pals, const uint8_t * charrom);
+int clemv_draw(uint8_t * canvas, uint32_t stride, unsigned buffer, uint32_t * palette);
+
+// For measuring: the CPU steps the last frame took (instructions and the
+// like), and the 40-column text page as 24 lines of 40 ASCII characters.
+uint32_t clemv_steps(void);
+void clemv_text40(char out[24][41]);
+
+// For checking a change to the core is exact (host/gshost.c): a hash of the
+// machine as the last frame left it -- the Mega II's banks (the screens), the
+// CPU's registers, the clock -- and of the sound it made.
+uint32_t clemv_state_hash(void);
+uint32_t clemv_audio_hash(void);
+
+#ifdef __cplusplus
+}
+#endif
