@@ -268,11 +268,20 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
        halted ones in M0 -- the same reset again after the first round: one
        round of cycles as upstream, then the rest counted off at once */
     unsigned hirav_round = 0;
-    bool hirav_halted = true;
+    bool hirav_halted = true, hirav_reset = true;
     {
         unsigned i;
-        for (i = 0; i < osc_cnt && hirav_halted; ++i)
-            hirav_halted = (doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + i] & CLEM_ENSONIQ_OSC_CTL_HALT) != 0;
+        for (i = 0; i < osc_cnt && hirav_halted; ++i) {
+            const uint8_t ctl = doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + i];
+            hirav_halted = (ctl & CLEM_ENSONIQ_OSC_CTL_HALT) != 0;
+            /* an M0 one whose reset would change something */
+            if ((ctl & CLEM_ENSONIQ_OSC_CTL_M0) &&
+                (doc->acc[i] || doc->ptr[i] || (doc->osc_flags[i] & CLEM_ENSONIQ_OSC_FLAG_CYCLE)))
+                hirav_reset = false;
+        }
+        /* nothing a cycle would do: no round first */
+        if (hirav_halted && hirav_reset)
+            hirav_round = osc_cnt_2 - 1;
     }
 #endif
     while (doc->dt_budget >= CLEM_ENSONIQ_CLOCKS_PER_CYCLE) {
@@ -310,7 +319,7 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
 #endif
         doc->dt_budget -= CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
 #if defined(HIRAV)
-        if (hirav_halted && ++hirav_round == osc_cnt_2) {
+        if (hirav_halted && ++hirav_round >= osc_cnt_2) {
             const unsigned n = doc->dt_budget / CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
             doc->cycle += n;
             doc->dt_budget -= n * CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
