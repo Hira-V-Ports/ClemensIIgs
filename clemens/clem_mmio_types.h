@@ -365,6 +365,19 @@ struct ClemensDeviceIWM {
     /** Not to be serialized - just for debugging. */
     bool enable_debug; /**< If True, activates file logging */
     int debug_level;   /**< 3 = the most/debug, 2 is detailed */
+#if defined(HIRAV)
+    /* Hira-V: the last drive-off SmartPort bus call's inputs and result
+       (clem_iwm.c); and the speed gate's (clem_iwm_speed_disk_gate) */
+    bool hirav_sp_valid;
+    bool hirav_sp_result;
+    unsigned hirav_sp_phase;
+    unsigned hirav_sp_flags;
+    bool hirav_gate_valid;
+    uint8_t hirav_gate_c036;
+    unsigned hirav_gate_flags;
+    clem_clocks_duration_t hirav_gate_fast;
+    clem_clocks_duration_t hirav_gate_step;
+#endif
 };
 
 /*  ClemensDrive Data

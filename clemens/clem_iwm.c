@@ -622,7 +622,12 @@ static bool _clem_iwm_step_current_clocks_ts(struct ClemensDeviceIWM *iwm,
 static void _clem_iwm_step(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay *drives,
                            clem_clocks_time_t end_clocks_ts) {
     struct ClemensDrive *drive = _clem_iwm_select_drive(iwm, drives);
+#if defined(HIRAV)
+    /* Hira-V: the time in ns only for the drive's hold timer (a 64-bit divide) */
+    const clem_clocks_time_t start_clocks_ts = iwm->cur_clocks_ts;
+#else
     unsigned delta_ns = clem_calc_ns_step_from_clocks(end_clocks_ts - iwm->cur_clocks_ts);
+#endif
     bool is_drive_35_sel = (iwm->io_flags & CLEM_IWM_FLAG_DRIVE_35) != 0;
 
     assert(iwm->cur_clocks_ts <= end_clocks_ts);
@@ -640,9 +645,36 @@ static void _clem_iwm_step(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay 
         //  THIS CALL ONLY ALTERS THE SMARTPORT BUS TOGGLE.  PACKETS ARE DEALT
         //  WITH LATER IN THIS LOOP (why I pass 0 for delta_ns - so state changes
         //  aren't missed if programs toggle the bus in rapid succession aren't miss)
+#if defined(HIRAV)
+        /* Hira-V: with no bus time (delta 0) the call is a function of the phases
+           and io_flags, and gives what it is given again: with the drive off
+           (nothing else here touches either), a call with the inputs the last
+           one left changes nothing. Any drive-on step forgets it. */
+        if (!(iwm->io_flags & CLEM_IWM_FLAG_DRIVE_ON)) {
+            if (is_drive_35_sel) {
+                iwm->smartport_active = false;
+            } else if (iwm->hirav_sp_valid && iwm->hirav_sp_phase == iwm->out_phase &&
+                       iwm->hirav_sp_flags == iwm->io_flags) {
+                iwm->smartport_active = iwm->hirav_sp_result;
+            } else {
+                iwm->smartport_active = clem_smartport_bus(drives->smartport, 1, &iwm->io_flags,
+                                                           &iwm->out_phase, iwm->cur_clocks_ts, 0);
+                iwm->hirav_sp_valid = true;
+                iwm->hirav_sp_result = iwm->smartport_active;
+                iwm->hirav_sp_phase = iwm->out_phase;
+                iwm->hirav_sp_flags = iwm->io_flags;
+            }
+        } else {
+            iwm->hirav_sp_valid = false;
+            iwm->smartport_active =
+                !is_drive_35_sel && clem_smartport_bus(drives->smartport, 1, &iwm->io_flags,
+                                                       &iwm->out_phase, iwm->cur_clocks_ts, 0);
+        }
+#else
         iwm->smartport_active =
             !is_drive_35_sel && clem_smartport_bus(drives->smartport, 1, &iwm->io_flags,
                                                    &iwm->out_phase, iwm->cur_clocks_ts, 0);
+#endif
 
         if (!_clem_iwm_step_current_clocks_ts(iwm, bit_cell_clocks_dt)) {
             assert(iwm->cur_clocks_ts <= end_clocks_ts);
@@ -703,6 +735,9 @@ static void _clem_iwm_step(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay 
     }
     assert(iwm->cur_clocks_ts == end_clocks_ts);
     if (iwm->drive_hold_ns > 0) {
+#if defined(HIRAV)
+        unsigned delta_ns = clem_calc_ns_step_from_clocks(end_clocks_ts - start_clocks_ts);
+#endif
         iwm->drive_hold_ns = clem_util_timer_decrement(iwm->drive_hold_ns, delta_ns);
         if (iwm->drive_hold_ns == 0 || iwm->timer_1sec_disabled) {
             CLEM_DEBUG("IWM: turning drive off in sync");
@@ -993,7 +1028,30 @@ uint8_t clem_iwm_read_switch(struct ClemensDeviceIWM *iwm, struct ClemensDriveBa
     return result;
 }
 
+#if defined(HIRAV)
+static void _clem_iwm_speed_disk_gate(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec);
+
 void clem_iwm_speed_disk_gate(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec) {
+    struct ClemensDeviceIWM *iwm = &mmio->dev_iwm;
+    /* Hira-V: what follows is a function of these, called twice an instruction;
+       with them as they were and the step it set still set, it sets the same */
+    const unsigned gate_flags = iwm->io_flags & (CLEM_IWM_FLAG_DRIVE_ON | CLEM_IWM_FLAG_DRIVE_35);
+    if (iwm->hirav_gate_valid && iwm->hirav_gate_c036 == mmio->speed_c036 &&
+        iwm->hirav_gate_flags == gate_flags && iwm->hirav_gate_fast == tspec->clocks_step_fast &&
+        iwm->hirav_gate_step == tspec->clocks_step)
+        return;
+    iwm->hirav_gate_valid = true;
+    iwm->hirav_gate_c036 = mmio->speed_c036;
+    iwm->hirav_gate_flags = gate_flags;
+    iwm->hirav_gate_fast = tspec->clocks_step_fast;
+    _clem_iwm_speed_disk_gate(mmio, tspec);
+    iwm->hirav_gate_step = tspec->clocks_step;
+}
+
+static void _clem_iwm_speed_disk_gate(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec) {
+#else
+void clem_iwm_speed_disk_gate(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec) {
+#endif
     struct ClemensDeviceIWM *iwm = &mmio->dev_iwm;
     uint8_t old_disk_motor_on = iwm->disk_motor_on;
     uint8_t speed_slot_mask = mmio->speed_c036 & 0xf;

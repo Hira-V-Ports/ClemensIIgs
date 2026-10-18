@@ -261,9 +261,19 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
 
     doc->dt_budget += dt_clocks;
 
+#if defined(HIRAV)
+    /* Hira-V: cycle % osc_cnt_2 counted along, one divide a call, not a cycle */
+    unsigned hirav_osc_cycle = doc->cycle % osc_cnt_2;
+#endif
     while (doc->dt_budget >= CLEM_ENSONIQ_CLOCKS_PER_CYCLE) {
         // 2 extra cycles after running through all active oscillators
+#if defined(HIRAV)
+        unsigned osc_cycle = hirav_osc_cycle;
+        if (++hirav_osc_cycle == osc_cnt_2)
+            hirav_osc_cycle = 0;
+#else
         unsigned osc_cycle = doc->cycle % osc_cnt_2;
+#endif
         if (osc_cycle < osc_cnt) {
             uint8_t ctl = doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + osc_cycle];
             if (ctl & CLEM_ENSONIQ_OSC_CTL_HALT) {
@@ -284,6 +294,10 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
         }
 
         ++doc->cycle;
+#if defined(HIRAV)
+        if (doc->cycle == 0)
+            hirav_osc_cycle = 0; /* the counter wrapped: 0 % n */
+#endif
         doc->dt_budget -= CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
     }
 
@@ -522,7 +536,12 @@ void clem_sound_glu_sync(struct ClemensDeviceAudio *glu, struct ClemensClock *cl
 
     glu->dt_mix_frame += dt_clocks;
 
+#if defined(HIRAV)
+    /* Hira-V: no divide while under a sample's time (most calls) */
+    if (glu->dt_mix_sample > 0 && glu->dt_mix_frame >= glu->dt_mix_sample) {
+#else
     if (glu->dt_mix_sample > 0) {
+#endif
         unsigned delta_frames = (glu->dt_mix_frame / glu->dt_mix_sample);
         if (delta_frames > 0) {
             uint8_t *mix_out = glu->mix_buffer.data;
