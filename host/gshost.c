@@ -119,6 +119,12 @@ int main(int argc, char ** argv)
 	//   F:doc           an Ensoniq oscillator started, running, interrupting at each wrap
 	//   F:p:BANK:ADDR:V a byte poked (hex)
 	//   F:j:X:Y:B       joystick 0 (paddles 0-1023, buttons)
+	// GSHOST_TYPE=FRAME:TEXT -- typed from that frame (clemv_type: | is RETURN)
+	if (getenv("GSHOST_TYPE")) {
+		const char * t = getenv("GSHOST_TYPE");
+		const char * colon = strchr(t, ':');
+		if (colon) clemv_type(colon + 1, (unsigned)atoi(t));
+	}
 	const int nohash = getenv("GSHOST_NOHASH") != NULL;
 	const int pichash = getenv("GSHOST_PICHASH") != NULL;
 	static char input[4096];

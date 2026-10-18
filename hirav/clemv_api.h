@@ -29,6 +29,11 @@ void clemv_mouse(int x, int y, int button);
 // Joystick 0: paddles 0 and 1 at x, y (0-1023), buttons 0 and 1 (bits).
 void clemv_paddle(int x, int y, unsigned buttons);
 
+// Text typed at the keyboard from display frame `at_frame` (counted from the
+// first clemv_frame): a key every four frames, letters as capitals, | for
+// RETURN. For starting a program from a command line, and for tests.
+void clemv_type(const char * text, unsigned at_frame);
+
 // A disk into a drive: 0 and 1 the 3.5" drives (800K: .po, .2mg, .woz),
 // 2 and 3 the 5.25" (140K: .dsk/.do, .po, .2mg, .woz), `ext` the image's
 // extension (no dot). The image is nibblized into the drive's own buffer and

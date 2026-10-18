@@ -581,6 +581,18 @@ static void _hirav_schedule(ClemensMMIO *mmio, unsigned d, clem_clocks_duration_
         }
         if (i < osc_cnt)
             break;
+        /* every oscillator halted (they mix nothing: 0 out) and the speaker
+           idle (no click pending, its count stopped), no test tone: every
+           sample is the same and makes no change -- they can be made in one
+           go, when looked at (I/O, the host reading the frame's sound) */
+        for (i = 0; i < osc_cnt; ++i)
+            if (!(doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + i] & CLEM_ENSONIQ_OSC_CTL_HALT))
+                break;
+        if (i == osc_cnt && !glu->a2_speaker && glu->a2_speaker_frame_count < 0 &&
+            !(glu->tone_frame_delta > 0)) {
+            due = HIRAV_NEVER;
+            break;
+        }
         due = glu->dt_mix_sample > 0
                   ? glu->ts_last_frame + (glu->dt_mix_sample - glu->dt_mix_frame)
                   : HIRAV_NEVER;

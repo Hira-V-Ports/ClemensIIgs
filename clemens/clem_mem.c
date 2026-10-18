@@ -3,6 +3,9 @@
 #include "clem_shared.h"
 
 //  these are inlined headers
+#if defined(HIRAV)
+#define HIRAV_CYCLE_INLINE __attribute__((always_inline)) /* clem_cycle.h */
+#endif
 #include "clem_cycle.h"
 #include "clem_util.h"
 
@@ -15,6 +18,18 @@ void clem_mem_create_page_mapping(struct ClemensMemoryPageInfo *page, uint8_t pa
     page->write = page_idx;
 }
 
+#if defined(HIRAV)
+/* Hira-V: clem_read and clem_write below are upstream's, renamed; the ones
+   called handle plain memory themselves -- no call out, so no stack frame
+   -- and pass I/O pages to these. The same steps either way. */
+#define clem_read _clem_read_full
+#define clem_write _clem_write_full
+static void __attribute__((noinline)) clem_read(ClemensMachine *clem, uint8_t *data, uint16_t adr,
+                                                uint8_t bank, uint8_t flags);
+static void __attribute__((noinline)) clem_write(ClemensMachine *clem, uint8_t data, uint16_t adr,
+                                                 uint8_t bank, uint8_t mem_flags);
+static
+#endif
 void clem_read(ClemensMachine *clem, uint8_t *data, uint16_t adr, uint8_t bank, uint8_t flags) {
     struct ClemensMemoryPageMap *bank_page_map = clem->mem.bank_page_map[bank];
     struct ClemensMemoryPageInfo *page = &bank_page_map->pages[adr >> 8];
@@ -81,6 +96,9 @@ void clem_read(ClemensMachine *clem, uint8_t *data, uint16_t adr, uint8_t bank, 
     }
 }
 
+#if defined(HIRAV)
+static
+#endif
 void clem_write(ClemensMachine *clem, uint8_t data, uint16_t adr, uint8_t bank, uint8_t mem_flags) {
     struct ClemensMemoryPageMap **bank_map = clem->mem.bank_page_map;
     struct ClemensMemoryPageMap *bank_page_map = bank_map[bank];
@@ -153,3 +171,92 @@ void clem_write(ClemensMachine *clem, uint8_t data, uint16_t adr, uint8_t bank, 
         _clem_mem_cycle(clem, mega2_access);
     }
 }
+
+#if defined(HIRAV)
+#undef clem_read
+#undef clem_write
+
+void clem_read(ClemensMachine *clem, uint8_t *data, uint16_t adr, uint8_t bank, uint8_t flags) {
+    const struct ClemensMemoryPageInfo *page = &clem->mem.bank_page_map[bank]->pages[adr >> 8];
+    uint8_t *bank_mem;
+    uint8_t bank_actual;
+    bool mega2_access = false;
+    if ((page->flags & CLEM_MEM_IO_MEMORY_MASK) ||
+        ((page->flags & CLEM_MEM_PAGE_TYPE_MASK) && !(page->flags & CLEM_MEM_PAGE_BANK_MASK))) {
+        _clem_read_full(clem, data, adr, bank, flags);
+        return;
+    }
+    if (page->flags & CLEM_MEM_PAGE_DIRECT_FLAG) {
+        bank_actual = bank;
+    } else if (page->flags & CLEM_MEM_PAGE_MAINAUX_FLAG) {
+        bank_actual = (bank & 0xfe) | (page->bank_read & 0x1);
+    } else {
+        bank_actual = page->bank_read;
+    }
+    bank_mem = _clem_get_memory_bank(clem, bank_actual, &mega2_access);
+    if (bank_actual == 0xe0 || bank_actual == 0xe1) {
+        mega2_access = true;
+    }
+    *data = bank_mem[((uint16_t)page->read << 8) | (adr & 0xff)];
+    if (flags != CLEM_MEM_FLAG_NULL) {
+        clem->cpu.pins.adr = adr;
+        clem->cpu.pins.bank = bank;
+        clem->cpu.pins.data = *data;
+        clem->cpu.pins.vpaOut = (flags & CLEM_MEM_FLAG_PROGRAM) != 0;
+        clem->cpu.pins.vdaOut = (flags & CLEM_MEM_FLAG_DATA) != 0;
+        clem->cpu.pins.rwbOut = true;
+        clem->cpu.pins.ioOut = false;
+        _clem_mem_cycle(clem, mega2_access);
+    }
+}
+
+void clem_write(ClemensMachine *clem, uint8_t data, uint16_t adr, uint8_t bank, uint8_t mem_flags) {
+    struct ClemensMemoryPageMap **bank_map = clem->mem.bank_page_map;
+    const struct ClemensMemoryPageInfo *page = &bank_map[bank]->pages[adr >> 8];
+    struct ClemensMemoryPageMap *bank_page_map;
+    struct ClemensMemoryShadowMap *shadow_map;
+    uint8_t *bank_mem;
+    uint8_t bank_actual;
+    uint16_t offset;
+    bool mega2_access = false;
+    if ((page->flags & CLEM_MEM_IO_MEMORY_MASK) ||
+        ((page->flags & CLEM_MEM_PAGE_TYPE_MASK) && !(page->flags & CLEM_MEM_PAGE_BANK_MASK))) {
+        _clem_write_full(clem, data, adr, bank, mem_flags);
+        return;
+    }
+    if (page->flags & CLEM_MEM_PAGE_DIRECT_FLAG) {
+        bank_actual = bank;
+    } else if (page->flags & CLEM_MEM_PAGE_MAINAUX_FLAG) {
+        bank_actual = (bank & 0xfe) | (page->bank_write & 0x1);
+    } else {
+        bank_actual = page->bank_write;
+    }
+    bank_page_map = bank_map[bank_actual];
+    shadow_map = bank_page_map->shadow_map;
+    page = &bank_page_map->pages[adr >> 8];
+    bank_mem = _clem_get_memory_bank(clem, bank_actual, &mega2_access);
+    offset = ((uint16_t)page->write << 8) | (adr & 0xff);
+    if (page->flags & CLEM_MEM_PAGE_WRITEOK_FLAG) {
+        bank_mem[offset] = data;
+    }
+    if (shadow_map && shadow_map->pages[page->write]) {
+        bank_mem = _clem_get_memory_bank(clem, (0xE0) | (bank_actual & 0x1), &mega2_access);
+        if (page->flags & CLEM_MEM_PAGE_WRITEOK_FLAG) {
+            bank_mem[offset] = data;
+        }
+    }
+    if (bank_actual == 0xe0 || bank_actual == 0xe1) {
+        mega2_access = true;
+    }
+    if (mem_flags != CLEM_MEM_FLAG_NULL) {
+        clem->cpu.pins.adr = adr;
+        clem->cpu.pins.bank = bank;
+        clem->cpu.pins.data = data;
+        clem->cpu.pins.vpaOut = false;
+        clem->cpu.pins.vdaOut = (mem_flags & CLEM_MEM_FLAG_DATA) != 0;
+        clem->cpu.pins.rwbOut = false;
+        clem->cpu.pins.ioOut = false;
+        _clem_mem_cycle(clem, mega2_access);
+    }
+}
+#endif

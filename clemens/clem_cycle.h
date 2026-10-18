@@ -28,7 +28,12 @@ static inline void _clem_timespec_init(struct ClemensTimeSpec *tspec,
     _clem_timespec_reset(tspec);
 }
 
-static inline void _clem_timespec_next_step(struct ClemensTimeSpec *tspec,
+#if !defined(HIRAV_CYCLE_INLINE)
+/* Hira-V: clem_mem.c (only) has these inlined always, into its memory
+   accesses; cpu_execute is too big already to take more */
+#define HIRAV_CYCLE_INLINE
+#endif
+static inline HIRAV_CYCLE_INLINE void _clem_timespec_next_step(struct ClemensTimeSpec *tspec,
                                             clem_clocks_duration_t clocks) {
     tspec->clocks_spent += clocks;
     //  next phi0 edge calculated below, accounting for the stretch cycle
@@ -48,7 +53,7 @@ static inline void _clem_timespec_next_step(struct ClemensTimeSpec *tspec,
     }
 }
 
-static inline void _clem_timespec_cycle(struct ClemensTimeSpec *tspec, bool m2sel) {
+static inline HIRAV_CYCLE_INLINE void _clem_timespec_cycle(struct ClemensTimeSpec *tspec, bool m2sel) {
     if (m2sel) {
         //  synchronize with the PHI0 clock (sync_clocks = 0 infers clock already in sync)
 #if defined(HIRAV)
@@ -57,9 +62,13 @@ static inline void _clem_timespec_cycle(struct ClemensTimeSpec *tspec, bool m2se
          * 64-bit % is a libgcc call on this 32-bit core, at every slow cycle:
          * a third of the emulator's time. The same value either way. */
         const clem_clocks_time_t to_edge = tspec->clocks_next_phi0 - tspec->clocks_spent;
+        /* ...and it is nearly always within a step (the edge is at most one
+         * step ahead): then the remainder is itself, or 0 a whole step away */
         clem_clocks_duration_t sync_clocks =
-            (to_edge >> 32) ? to_edge % tspec->phi0_current_step
-                            : (uint32_t)to_edge % (uint32_t)tspec->phi0_current_step;
+            to_edge < tspec->phi0_current_step    ? (clem_clocks_duration_t)to_edge
+            : to_edge == tspec->phi0_current_step ? 0
+            : (to_edge >> 32) ? to_edge % tspec->phi0_current_step
+                              : (uint32_t)to_edge % (uint32_t)tspec->phi0_current_step;
 #else
         clem_clocks_duration_t sync_clocks =
             (tspec->clocks_next_phi0 - tspec->clocks_spent) % tspec->phi0_current_step;
@@ -87,7 +96,7 @@ static inline void _clem_cycle_2(struct ClemensMachine *clem) {
     clem->cpu.cycles_spent += 2;
 }
 
-static inline void _clem_mem_cycle(ClemensMachine *clem, bool mega2_access) {
+static inline HIRAV_CYCLE_INLINE void _clem_mem_cycle(ClemensMachine *clem, bool mega2_access) {
     _clem_timespec_cycle(&clem->tspec,
                          clem->tspec.clocks_step == CLEM_CLOCKS_PHI0_CYCLE || mega2_access);
     ++clem->cpu.cycles_spent;

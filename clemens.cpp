@@ -5,6 +5,7 @@
 //   Clemens System.2mg           an 800K disk in 3.5" drive 1 (slot 5), booted
 //   Clemens prodos.po            a 140K disk in 5.25" drive 1 (slot 6)
 //   Clemens A.2mg B.po           ...one in each, as their sizes say
+//   Clemens dos33 +RUN HELLO|    ...everything after the + typed 25 s in, | a RETURN
 //
 // THE CORE is Clemens's (Clemens/clemens/, Clemens/README.hira-v.md), the
 // machine around it hirav/glue.c, its picture hirav/picture.c, and the C
@@ -522,6 +523,21 @@ int umain(const Args& args) {
     for (u32 a = 1; a < args.count(); ++a) {
         char arg[kPath] = {}, path[kPath];
         args[a].copy_to(arg, kPath - 1);
+        if (arg[0] == '+') {
+            // typed 25 s in (1500 frames: a 5.25" disk has booted): this word
+            // and every one after it, with the spaces the shell took out
+            static char text[256];
+            u32 n = 0;
+            for (u32 b = a; b < args.count(); ++b) {
+                char word[kPath] = {};
+                args[b].copy_to(word, kPath - 1);
+                if (b > a && n + 1 < sizeof text) text[n++] = ' ';
+                for (const char* t = word + (b == a ? 1 : 0); *t && n + 1 < sizeof text; ++t) text[n++] = *t;
+            }
+            text[n] = 0;
+            clemv_type(text, 1500);
+            break;
+        }
         if (!find(arg, path)) { Line().s("clemens: no such disk: ").s(arg).out(); return 1; }
         if (insert(path, &used)) return 1;
         if (a == 1) {

@@ -99,9 +99,76 @@ clemv_init(
 	return 0;
 }
 
+// TYPING (clemv_type): a character to its ADB key, and Shift with it.
+// Letters are typed with Caps Lock on (capitals); | is RETURN.
+// ASCII to ADB key codes (Clemens's: clem_mmio_defs.h CLEM_ADB_KEY_*); bit 7
+// Shift; 0xff none. Letters are typed with Caps Lock on, so both cases are
+// the letter's key; | is RETURN.
+static const uint8_t kAsciiAdb[128] = {
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x31, 0x92, 0xa7, 0x94, 0x95, 0x97, 0x9a, 0x27, 0x99, 0x9d, 0x9c, 0x98, 0x2b, 0x1b, 0x2f, 0x2c,
+	0x1d, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19, 0xa9, 0x29, 0xab, 0x18, 0xaf, 0xac,
+	0x93, 0x00, 0x0b, 0x08, 0x02, 0x0e, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2e, 0x2d, 0x1f,
+	0x23, 0x0c, 0x0f, 0x01, 0x10, 0x20, 0x09, 0x0d, 0x07, 0x11, 0x06, 0x21, 0x2a, 0x1e, 0x96, 0x9b,
+	0x32, 0x00, 0x0b, 0x08, 0x02, 0x0e, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2e, 0x2d, 0x1f,
+	0x23, 0x0c, 0x0f, 0x01, 0x10, 0x20, 0x09, 0x0d, 0x07, 0x11, 0x06, 0xa1, 0x24, 0x9e, 0xb2, 0xff,
+};
+
+static uint8_t
+adb_of(char c, int *shift)
+{
+	const uint8_t k = (unsigned char)c < 128 ? kAsciiAdb[(unsigned char)c] : 0xff;
+	*shift = k != 0xff && (k & 0x80);
+	return k == 0xff ? 0xff : (uint8_t)(k & 0x7f);
+}
+
+static char		s_type[256];
+static unsigned	s_type_at, s_type_pos;
+static uint32_t	s_frame_no;
+
+void
+clemv_type(
+		const char * text,
+		unsigned at_frame)
+{
+	snprintf(s_type, sizeof(s_type), "%s", text);
+	s_type_at = at_frame;
+	s_type_pos = 0;
+}
+
+// One step of the typing, before each frame: a key every four frames --
+// Shift and the key down, two frames later both up.
+static void
+type_step(void)
+{
+	if (!s_type[s_type_pos] || s_frame_no < s_type_at)
+		return;
+	const unsigned phase = (s_frame_no - s_type_at) % 4;
+	int shift;
+	const uint8_t key = adb_of(s_type[s_type_pos], &shift);
+	if (key == 0xff) {
+		s_type_pos++;
+		return;
+	}
+	if (phase == 0) {
+		if (shift)
+			clemv_key(CLEM_ADB_KEY_LSHIFT, 1, 1);
+		clemv_key(key, 1, 1);
+	} else if (phase == 2) {
+		clemv_key(key, 0, 1);
+		if (shift)
+			clemv_key(CLEM_ADB_KEY_LSHIFT, 0, 1);
+		s_type_pos++;
+		s_type_at = s_frame_no + 2;
+	}
+}
+
 void
 clemv_frame(void)
 {
+	type_step();
+	s_frame_no++;
 	s_steps = 0;
 	for (;;) {
 		const bool was = s_mmio->vgc.vbl_started;
@@ -111,6 +178,8 @@ clemv_frame(void)
 		if (was && !s_mmio->vgc.vbl_started)
 			break;
 	}
+	// the sound to the frame's end (a device may make it lazily)
+	hirav_mmio_catch_up(s_mmio, 1u << 3);
 	ClemensAudio audio;
 	s_audio_hash = 2166136261u;
 	if (clemens_get_audio(&audio, s_mmio)) {
