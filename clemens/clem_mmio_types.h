@@ -518,6 +518,7 @@ typedef struct ClemensMMIO {
     uint64_t hirav_due_ts[5];
     uint64_t hirav_adb_m2, hirav_adb_m2_due;
     uint64_t hirav_next_due; /* the soonest of hirav_due_ts */
+    uint64_t hirav_next_event; /* ...and of the ADB's poll and the 60 Hz tick, as a clock */
     bool hirav_cards;        /* a card in a slot at the reset (the host fits them before) */
     unsigned hirav_dirty; /* bit d: device d synced at this step's end; HIRAV_IO_ANY: I/O */
 #endif

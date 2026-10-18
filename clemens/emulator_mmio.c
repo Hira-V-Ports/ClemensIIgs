@@ -617,6 +617,28 @@ static void _hirav_schedule(ClemensMMIO *mmio, unsigned d, clem_clocks_duration_
     mmio->hirav_due_ts[d] = due;
 }
 
+/* The Mega II cycle count and the 60 Hz timer to the clock `now`: the clocks
+   since the last update, plus the last remainder, divided in 32 bits (one
+   call or many over a span: the same sum) -- unless the clock went back (a
+   reset) or jumped 2^31: then whole. The delta in Mega II cycles. */
+static uint32_t _hirav_m2_update(ClemensMMIO *mmio, uint64_t now) {
+    const uint64_t since = now - mmio->hirav_phi0_clocks;
+    uint32_t delta;
+    if (!(since >> 31)) {
+        const uint32_t sum = (uint32_t)since + mmio->hirav_phi0_rem;
+        mmio->hirav_phi0_quot += sum / CLEM_CLOCKS_PHI0_CYCLE;
+        mmio->hirav_phi0_rem = sum % CLEM_CLOCKS_PHI0_CYCLE;
+    } else {
+        mmio->hirav_phi0_quot = now / CLEM_CLOCKS_PHI0_CYCLE;
+        mmio->hirav_phi0_rem = (uint32_t)(now % CLEM_CLOCKS_PHI0_CYCLE);
+    }
+    mmio->hirav_phi0_clocks = now;
+    delta = (uint32_t)(mmio->hirav_phi0_quot - mmio->mega2_cycles);
+    mmio->mega2_cycles += delta;
+    mmio->timer_60hz_us += delta;
+    return delta;
+}
+
 /* The devices in `mask` to the clock of the last clemens_emulate_mmio: where
    upstream has them while an instruction runs. Then they sync at its end. */
 void hirav_mmio_catch_up(ClemensMMIO *mmio, unsigned mask) {
@@ -626,6 +648,8 @@ void hirav_mmio_catch_up(ClemensMMIO *mmio, unsigned mask) {
         return;
     clock.ts = mmio->hirav_sync_ts;
     clock.ref_step = CLEM_CLOCKS_PHI0_CYCLE;
+    if (mask)
+        _hirav_m2_update(mmio, clock.ts); /* the ADB counts Mega II cycles */
     for (d = 0; d <= HIRAV_ADB; ++d) {
         if ((mask >> d & 1) && mmio->hirav_last_ts[d] != clock.ts)
             _hirav_sync_device(mmio, d, &clock);
@@ -722,6 +746,26 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     }
 
 #if defined(HIRAV)
+    /* Hira-V: the common step -- no I/O, no card, and the clock short of the
+       next event (a device due, the ADB's poll, the 60 Hz tick). Then nothing
+       below changes anything but the Mega II count and the 60 Hz timer, which
+       are sums brought up to date when next looked at; no device syncs, the
+       gate is not called, and the IRQ and NMI lines are made of fields only
+       a sync, a tick or I/O change, so they (and the pins) are as the last
+       step left them. Only the CPU's IRQ/NMI entry, which its flags decide. */
+    if (!mmio->hirav_dirty && !mmio->hirav_cards &&
+        clem->tspec.clocks_spent < mmio->hirav_next_event) {
+        mmio->hirav_sync_ts = clem->tspec.clocks_spent;
+        if (!cpu->pins.irqbIn && cpu->state_type == kClemensCPUStateType_Execute &&
+            !(cpu->regs.P & kClemensCPUStatus_IRQDisable))
+            cpu->state_type = kClemensCPUStateType_IRQ;
+        if (!cpu->pins.nmibIn)
+            cpu->state_type = kClemensCPUStateType_NMI;
+        return;
+    }
+#endif
+
+#if defined(HIRAV)
     /* Hira-V: the gate is a function of the speed register, the IWM's drive
        flags and the steps, which only I/O changes -- or the IWM's own sync
        (its drive-off timer); otherwise it would set what it set last time */
@@ -740,49 +784,14 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     //  TODO: this mega2_cycles thing is not really used (really old code)... remove it.
     //        deal with 60hz timer differently.
 #if defined(HIRAV)
-    {
-        /* Hira-V: clocks_spent / CLEM_CLOCKS_PHI0_CYCLE, from the last one:
-           the clocks since, plus the last remainder, divided in 32 bits --
-           unless the clock went back (a reset) or jumped 2^31: then whole */
-        const uint64_t now = clem->tspec.clocks_spent;
-        const uint64_t since = now - mmio->hirav_phi0_clocks;
-        if (now >= mmio->hirav_phi0_clocks && since < 0x80000000u) {
-            const uint32_t sum = (uint32_t)since + mmio->hirav_phi0_rem;
-            mmio->hirav_phi0_quot += sum / CLEM_CLOCKS_PHI0_CYCLE;
-            mmio->hirav_phi0_rem = sum % CLEM_CLOCKS_PHI0_CYCLE;
-        } else {
-            mmio->hirav_phi0_quot = now / CLEM_CLOCKS_PHI0_CYCLE;
-            mmio->hirav_phi0_rem = (uint32_t)(now % CLEM_CLOCKS_PHI0_CYCLE);
-        }
-        mmio->hirav_phi0_clocks = now;
-        delta_mega2_cycles = (uint32_t)(mmio->hirav_phi0_quot - mmio->mega2_cycles);
-    }
+    delta_mega2_cycles = _hirav_m2_update(mmio, clem->tspec.clocks_spent);
 #else
     delta_mega2_cycles =
         (uint32_t)((clem->tspec.clocks_spent / CLEM_CLOCKS_PHI0_CYCLE) - mmio->mega2_cycles);
-#endif
     mmio->mega2_cycles += delta_mega2_cycles;
     mmio->timer_60hz_us += delta_mega2_cycles;
-
-#if defined(HIRAV)
-    /* Hira-V: the common step -- no I/O, nothing due, no 60 Hz tick, no card.
-       Then nothing below changes anything: no device syncs, the gate is not
-       called, and the IRQ and NMI lines are made of fields only a sync, a
-       tick or I/O change, so they (and the pins) are as the last step left
-       them. Only the CPU's IRQ/NMI entry, which its own flags decide. */
-    if (!mmio->hirav_dirty && !mmio->hirav_cards &&
-        clem->tspec.clocks_spent < mmio->hirav_next_due &&
-        mmio->mega2_cycles < mmio->hirav_adb_m2_due &&
-        mmio->timer_60hz_us < CLEM_MEGA2_CYCLES_PER_60TH) {
-        mmio->hirav_sync_ts = clem->tspec.clocks_spent;
-        if (!cpu->pins.irqbIn && cpu->state_type == kClemensCPUStateType_Execute &&
-            !(cpu->regs.P & kClemensCPUStatus_IRQDisable))
-            cpu->state_type = kClemensCPUStateType_IRQ;
-        if (!cpu->pins.nmibIn)
-            cpu->state_type = kClemensCPUStateType_NMI;
-        return;
-    }
 #endif
+
 
     m2mem.e0_bank = mmio->e0_bank;
     m2mem.e1_bank = mmio->e1_bank;
@@ -868,6 +877,24 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         mmio->timer_60hz_us -= CLEM_MEGA2_CYCLES_PER_60TH;
     }
 
+#if defined(HIRAV)
+    {
+        /* the next event as a clock: the soonest device due; the Mega II
+           count reaching the ADB's poll, and the 60 Hz tick (count Q is
+           reached at clock Q * CLEM_CLOCKS_PHI0_CYCLE) */
+        uint64_t next = mmio->hirav_next_due;
+        const uint64_t adb_q = mmio->hirav_adb_m2_due > mmio->mega2_cycles
+                                   ? mmio->hirav_phi0_quot + (mmio->hirav_adb_m2_due - mmio->mega2_cycles)
+                                   : 0;
+        const uint64_t tick_q =
+            mmio->hirav_phi0_quot + (CLEM_MEGA2_CYCLES_PER_60TH - mmio->timer_60hz_us);
+        if (adb_q * CLEM_CLOCKS_PHI0_CYCLE < next)
+            next = adb_q * CLEM_CLOCKS_PHI0_CYCLE;
+        if (tick_q * CLEM_CLOCKS_PHI0_CYCLE < next)
+            next = tick_q * CLEM_CLOCKS_PHI0_CYCLE;
+        mmio->hirav_next_event = next;
+    }
+#endif
     mmio->irq_line = (mmio->dev_adb.irq_line | mmio->dev_timer.irq_line | mmio->dev_audio.irq_line |
                       mmio->vgc.irq_line | mmio->dev_scc.irq_line | card_irqs);
     mmio->nmi_line = card_nmis;
