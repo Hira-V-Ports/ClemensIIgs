@@ -264,6 +264,16 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
 #if defined(HIRAV)
     /* Hira-V: cycle % osc_cnt_2 counted along, one divide a call, not a cycle */
     unsigned hirav_osc_cycle = doc->cycle % osc_cnt_2;
+    /* ...and with every enabled oscillator halted, a cycle only resets the
+       halted ones in M0 -- the same reset again after the first round: one
+       round of cycles as upstream, then the rest counted off at once */
+    unsigned hirav_round = 0;
+    bool hirav_halted = true;
+    {
+        unsigned i;
+        for (i = 0; i < osc_cnt && hirav_halted; ++i)
+            hirav_halted = (doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + i] & CLEM_ENSONIQ_OSC_CTL_HALT) != 0;
+    }
 #endif
     while (doc->dt_budget >= CLEM_ENSONIQ_CLOCKS_PER_CYCLE) {
         // 2 extra cycles after running through all active oscillators
@@ -299,6 +309,14 @@ uint32_t clem_ensoniq_sync(struct ClemensDeviceEnsoniq *doc, clem_clocks_duratio
             hirav_osc_cycle = 0; /* the counter wrapped: 0 % n */
 #endif
         doc->dt_budget -= CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
+#if defined(HIRAV)
+        if (hirav_halted && ++hirav_round == osc_cnt_2) {
+            const unsigned n = doc->dt_budget / CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
+            doc->cycle += n;
+            doc->dt_budget -= n * CLEM_ENSONIQ_CLOCKS_PER_CYCLE;
+            break;
+        }
+#endif
     }
 
     return (doc->reg[CLEM_ENSONIQ_REG_OSC_OIR] & 0x80) ? 0 : CLEM_IRQ_AUDIO_OSC;

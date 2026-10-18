@@ -118,6 +118,7 @@ int main(int argc, char ** argv)
 	//   F:doc           an Ensoniq oscillator started, running, interrupting at each wrap
 	//   F:p:BANK:ADDR:V a byte poked (hex)
 	//   F:j:X:Y:B       joystick 0 (paddles 0-1023, buttons)
+	const int nohash = getenv("GSHOST_NOHASH") != NULL;
 	static char input[4096];
 	snprintf(input, sizeof input, "%s", getenv("GSHOST_INPUT") ? getenv("GSHOST_INPUT") : "");
 	for (int i = 0; i < frames; i++) {
@@ -150,7 +151,8 @@ int main(int argc, char ** argv)
 			}
 		}
 		clemv_frame();
-		if (txt) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
+		// GSHOST_NOHASH: no per-frame hashes (for profiling the machine alone)
+		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
 		clemv_draw(s_canvas, CLEMV_W, (unsigned)i, s_palette);
 		if (snap && i % snap == snap - 1) {
 			char name[1100];

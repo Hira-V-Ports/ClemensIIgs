@@ -652,6 +652,14 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         mmio->last_data_address = (((uint32_t)clem->cpu.pins.bank) << 16) | clem->cpu.pins.adr;
     }
 
+#if defined(HIRAV)
+    /* Hira-V: the gate is a function of the speed register, the IWM's drive
+       flags and the steps, which only I/O changes -- or the IWM's own sync
+       (its drive-off timer); otherwise it would set what it set last time */
+    const bool hirav_io = mmio->hirav_dirty;
+    bool hirav_iwm_synced = false;
+    if (hirav_io)
+#endif
     clem_iwm_speed_disk_gate(mmio, &clem->tspec);
 
     //  1 mega2 cycle = 1023 nanoseconds
@@ -728,15 +736,24 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     /* Hira-V: each device when it is due (above); all of them after an I/O
        access. In upstream's order. */
     mmio->hirav_sync_ts = clock.ts;
-    for (i = 0; i <= HIRAV_ADB; ++i) {
-        const bool due = i == HIRAV_ADB ? mmio->mega2_cycles >= mmio->hirav_adb_m2_due
-                                        : clock.ts >= mmio->hirav_due_ts[i];
-        if (mmio->hirav_dirty || due) {
-            _hirav_sync_device(mmio, i, &clock);
-            _hirav_schedule(mmio, i, clock.ref_step);
+    if (mmio->hirav_dirty || clock.ts >= mmio->hirav_next_due ||
+        mmio->mega2_cycles >= mmio->hirav_adb_m2_due) {
+        uint64_t next = HIRAV_NEVER;
+        for (i = 0; i <= HIRAV_ADB; ++i) {
+            const bool due = i == HIRAV_ADB ? mmio->mega2_cycles >= mmio->hirav_adb_m2_due
+                                            : clock.ts >= mmio->hirav_due_ts[i];
+            if (mmio->hirav_dirty || due) {
+                _hirav_sync_device(mmio, i, &clock);
+                _hirav_schedule(mmio, i, clock.ref_step);
+                if (i == HIRAV_IWM)
+                    hirav_iwm_synced = true;
+            }
+            if (i != HIRAV_ADB && mmio->hirav_due_ts[i] < next)
+                next = mmio->hirav_due_ts[i];
         }
+        mmio->hirav_next_due = next;
+        mmio->hirav_dirty = false;
     }
-    mmio->hirav_dirty = false;
     (void)m2mem;
 #else
     clem_vgc_sync(&mmio->vgc, &clock, clem->mem.mega2_bank_map[0], clem->mem.mega2_bank_map[1]);
@@ -765,6 +782,9 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     mmio->irq_line = (mmio->dev_adb.irq_line | mmio->dev_timer.irq_line | mmio->dev_audio.irq_line |
                       mmio->vgc.irq_line | mmio->dev_scc.irq_line | card_irqs);
     mmio->nmi_line = card_nmis;
+#if defined(HIRAV)
+    if (hirav_io || hirav_iwm_synced)
+#endif
     clem_iwm_speed_disk_gate(mmio, &clem->tspec);
 
     cpu->pins.irqbIn = mmio->irq_line == 0;

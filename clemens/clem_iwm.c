@@ -633,6 +633,28 @@ static void _clem_iwm_step(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay 
     assert(iwm->cur_clocks_ts <= end_clocks_ts);
 
     while (iwm->cur_clocks_ts < end_clocks_ts) {
+#if defined(HIRAV)
+        /* Hira-V: the drive off, at a cell's start, the SmartPort answer known
+           (the cache below): each whole cell that ends before the next
+           scanline edge and by end_clocks_ts is a step of the loop that only
+           advances the clock -- taken all at once */
+        if (!(iwm->io_flags & CLEM_IWM_FLAG_DRIVE_ON) && iwm->clocks_used_this_step == 0 &&
+            iwm->clocks_this_step == _clem_iwm_select_clocks_step(iwm) &&
+            iwm->clocks_at_next_scanline > iwm->cur_clocks_ts &&
+            (is_drive_35_sel || (iwm->hirav_sp_valid && iwm->hirav_sp_phase == iwm->out_phase &&
+                                 iwm->hirav_sp_flags == iwm->io_flags))) {
+            const uint64_t to_scan = iwm->clocks_at_next_scanline - 1 - iwm->cur_clocks_ts;
+            const uint64_t to_end = end_clocks_ts - iwm->cur_clocks_ts;
+            const uint64_t room = to_scan < to_end ? to_scan : to_end;
+            const uint32_t cell = iwm->clocks_this_step;
+            const uint64_t cells = room < 0x100000000ull ? (uint32_t)room / cell : room / cell;
+            if (cells > 0) {
+                iwm->cur_clocks_ts += cells * cell;
+                iwm->smartport_active = !is_drive_35_sel && iwm->hirav_sp_result;
+                continue;
+            }
+        }
+#endif
         //  execute write and read steps if we've settled a full bit cell
         clem_clocks_duration_t bit_cell_clocks_dt =
             (iwm->clocks_this_step - iwm->clocks_used_this_step);
