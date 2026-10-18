@@ -351,54 +351,8 @@ __attribute__((constructor)) static void make_ctype(void)
  *  libgcc's 64-bit helpers
  */
 
-// 64 / 32 -> 32 bits, n_hi < d: Hacker's Delight's divlu, on the A25's 32-bit
-// divider -- two divides and a few multiplies, not 64 shift-and-subtract steps
-static uint32_t divlu(uint32_t u1, uint32_t u0, uint32_t v, uint32_t *rem)
-{
-	const uint32_t b = 65536;
-	int s = 0;
-	while (!(v & 0x80000000u)) { v <<= 1; s++; }		// normalise (v != 0)
-	const uint32_t vn1 = v >> 16, vn0 = v & 0xffff;
-	const uint32_t un32 = s ? (u1 << s) | (u0 >> (32 - s)) : u1;
-	const uint32_t un10 = u0 << s;
-	const uint32_t un1 = un10 >> 16, un0 = un10 & 0xffff;
-	uint32_t q1 = un32 / vn1, rhat = un32 - q1 * vn1;
-	while (q1 >= b || q1 * vn0 > b * rhat + un1) { q1--; rhat += vn1; if (rhat >= b) break; }
-	const uint32_t un21 = un32 * b + un1 - q1 * v;
-	uint32_t q0 = un21 / vn1;
-	rhat = un21 - q0 * vn1;
-	while (q0 >= b || q0 * vn0 > b * rhat + un0) { q0--; rhat += vn1; if (rhat >= b) break; }
-	if (rem) *rem = (un21 * b + un0 - q0 * v) >> s;
-	return q1 * b + q0;
-}
+// 64-bit division (__udivdi3 and its kin): user/div64.cpp, linked into every program.
 
-unsigned long long __udivdi3(unsigned long long n, unsigned long long d)
-{
-	if (!d) return ~0ull;
-	if (!(n >> 32) && !(d >> 32)) return (unsigned)n / (unsigned)d;
-	if (!(d >> 32)) {
-		// a 32-bit divisor: the high word first, then divlu on the rest
-		const uint32_t v = (uint32_t)d, n1 = (uint32_t)(n >> 32);
-		const uint32_t q_hi = n1 / v;
-		const uint32_t q_lo = divlu(n1 - q_hi * v, (uint32_t)n, v, 0);
-		return ((unsigned long long)q_hi << 32) | q_lo;
-	}
-	unsigned long long q = 0, r = 0;
-	for (int i = 63; i >= 0; --i) {
-		r = (r << 1) | ((n >> i) & 1u);
-		if (r >= d) { r -= d; q |= 1ull << i; }
-	}
-	return q;
-}
-unsigned long long __umoddi3(unsigned long long n, unsigned long long d) { return n - __udivdi3(n, d) * d; }
-long long __divdi3(long long n, long long d)
-{
-	const int neg = (n < 0) != (d < 0);
-	const unsigned long long q = __udivdi3(n < 0 ? 0ull - (unsigned long long)n : (unsigned long long)n,
-	                                       d < 0 ? 0ull - (unsigned long long)d : (unsigned long long)d);
-	return neg ? -(long long)q : (long long)q;
-}
-long long __moddi3(long long n, long long d) { return n - __divdi3(n, d) * d; }
 
 // float <-> 64-bit integers, through double and two 32-bit halves (the A25's
 // own conversions do 32 bits)
