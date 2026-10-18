@@ -509,6 +509,15 @@ typedef struct ClemensMMIO {
        step, not a 64-bit one (emulator_mmio.c) */
     uint64_t hirav_phi0_clocks, hirav_phi0_quot;
     uint32_t hirav_phi0_rem;
+    /* Hira-V: lazy device syncs (emulator_mmio.c). The clock the last
+       clemens_emulate_mmio synced to; each device's last sync and when it is
+       next due (the ADB's in Mega II cycles); whether an I/O access (or the
+       host) may have changed a device since: then every one syncs. */
+    uint64_t hirav_sync_ts;
+    uint64_t hirav_last_ts[6];
+    uint64_t hirav_due_ts[5];
+    uint64_t hirav_adb_m2, hirav_adb_m2_due;
+    bool hirav_dirty;
 #endif
     uint32_t timer_60hz_us;           // used for executing logic per 1/60th second
     int32_t card_expansion_rom_index; // card slot has the mutex on C800-CFFF

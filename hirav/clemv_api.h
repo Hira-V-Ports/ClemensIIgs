@@ -26,6 +26,8 @@ void clemv_sound(int16_t * out, unsigned n);
 // CLEMV_H) and its button -- the IIgs's own cursor follows it there.
 void clemv_key(unsigned adb, int down, int caps);
 void clemv_mouse(int x, int y, int button);
+// Joystick 0: paddles 0 and 1 at x, y (0-1023), buttons 0 and 1 (bits).
+void clemv_paddle(int x, int y, unsigned buttons);
 
 // A disk into a drive: 0 and 1 the 3.5" drives (800K: .po, .2mg, .woz),
 // 2 and 3 the 5.25" (140K: .dsk/.do, .po, .2mg, .woz), `ext` the image's
@@ -62,6 +64,9 @@ void clemv_text40(char out[24][41]);
 // machine as the last frame left it -- the Mega II's banks (the screens), the
 // CPU's registers, the clock -- and of the sound it made.
 uint32_t clemv_state_hash(void);
+// ...and for driving a device directly: a byte written as the CPU would
+// (bank, address), between frames.
+void clemv_poke(unsigned bank, unsigned addr, unsigned value);
 uint32_t clemv_audio_hash(void);
 
 #ifdef __cplusplus

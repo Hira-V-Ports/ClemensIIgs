@@ -751,6 +751,14 @@ void clem_iwm_glu_sync(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay *dri
     _clem_iwm_step(iwm, drives, tspec->clocks_spent);
 }
 
+#if defined(HIRAV)
+/* Hira-V: to a given clock (emulator_mmio.c's lazy syncs) */
+void clem_iwm_glu_sync_to(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay *drives,
+                          clem_clocks_time_t ts) {
+    _clem_iwm_step(iwm, drives, ts);
+}
+#endif
+
 /*
     Reading IWM addresses only returns data based on the state of Q6, Q7, and
     only if reading from even io addresses.  The few exceptions are addresses

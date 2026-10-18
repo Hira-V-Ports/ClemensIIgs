@@ -459,6 +459,150 @@ bool clemens_is_mmio_initialized(const ClemensMMIO *mmio) {
     return mmio->state_type == kClemensMMIOStateType_Active;
 }
 
+#if defined(HIRAV)
+/* Hira-V: LAZY DEVICE SYNCS. Upstream syncs every device after every
+   instruction. Most of those calls change nothing anyone sees until a point
+   that can be known in advance: here each device is synced only when it is
+   DUE -- at the first instruction end at or past that point -- and skipped
+   calls are made up (one call over their whole span) when something looks.
+
+   A device is due at once while what its sync does depends on being called
+   each instruction; otherwise:
+     VGC        the next scanline (its counters, IRQs, the SCB and palette reads)
+     IWM        the drive off: never (its bit-cell clock is the same in one span)
+     SCC        both channels off: never (a call sets the edges from the clock)
+     sound      the next output sample, unless an oscillator interrupts
+     gameport   no paddle timing: never
+     ADB        the next 60 Hz poll, unless a command or an IRQ is pending
+   Each of those spans is CHUNK-INVARIANT: one call over it leaves the device
+   as the calls over its pieces would (sums of clocks, fixed-step loops), and
+   is short where a sync's own arithmetic is 32-bit: a sample, a scanline, a
+   60th of a second; never-due spans do not use the time they cover. (The
+   paddles' timer would be chunk-invariant too -- every clock step is a
+   multiple of 200, so 70 * dt / 200 never truncates -- but its 70U * dt
+   overflows past 21 ms: synced every step while a timer runs.)
+
+   Equivalent by construction, so no test can tell: the ADB's pending-IRQ
+   check (only its own sync and I/O set irq_dispatch, and both clear or
+   re-sync it).
+
+   Before any I/O access (clem_mmio_read/write) every device is brought to the
+   clock of the last clemens_emulate_mmio -- where upstream's are when the
+   access is made -- and the instruction's own end syncs every device. The
+   host does the same before it touches a device (clemens_input, a disk). */
+#define HIRAV_NEVER UINT64_MAX
+/* clem_vgc.c's and clem_adb.c's own */
+#define HIRAV_VGC_SCAN_DURATION clem_calc_clocks_step_from_ns(CLEM_VGC_HORIZ_SCAN_TIME_NS)
+#define HIRAV_ADB_STATE_CMD_DATA 1
+enum { HIRAV_VGC, HIRAV_IWM, HIRAV_SCC, HIRAV_SOUND, HIRAV_GAMEPORT, HIRAV_ADB };
+
+void clem_iwm_glu_sync_to(struct ClemensDeviceIWM *iwm, struct ClemensDriveBay *drives,
+                          clem_clocks_time_t ts); /* clem_iwm.c */
+
+static void _hirav_sync_device(ClemensMMIO *mmio, unsigned d, struct ClemensClock *clock) {
+    struct ClemensDeviceMega2Memory m2mem;
+    switch (d) {
+    case HIRAV_VGC:
+        clem_vgc_sync(&mmio->vgc, clock, mmio->e0_bank, mmio->e1_bank);
+        break;
+    case HIRAV_IWM:
+        clem_iwm_glu_sync_to(&mmio->dev_iwm, &mmio->active_drives, clock->ts);
+        break;
+    case HIRAV_SCC:
+        clem_scc_glu_sync(&mmio->dev_scc, clock);
+        break;
+    case HIRAV_SOUND:
+        clem_sound_glu_sync(&mmio->dev_audio, clock);
+        break;
+    case HIRAV_GAMEPORT:
+        clem_gameport_sync(&mmio->dev_adb.gameport, clock);
+        break;
+    case HIRAV_ADB:
+        m2mem.e0_bank = mmio->e0_bank;
+        m2mem.e1_bank = mmio->e1_bank;
+        clem_adb_glu_sync(&mmio->dev_adb, &m2mem,
+                          (uint32_t)(mmio->mega2_cycles - mmio->hirav_adb_m2));
+        mmio->hirav_adb_m2 = mmio->mega2_cycles;
+        break;
+    }
+    mmio->hirav_last_ts[d] = clock->ts;
+}
+
+/* When the device, just synced, is next due. */
+static void _hirav_schedule(ClemensMMIO *mmio, unsigned d, clem_clocks_duration_t ref_step) {
+    uint64_t due = 0;
+    unsigned i;
+    switch (d) {
+    case HIRAV_VGC: {
+        const struct ClemensVGC *vgc = &mmio->vgc;
+        if (!(vgc->mode_flags & CLEM_VGC_INIT))
+            due = vgc->ts_last_frame +
+                  (HIRAV_VGC_SCAN_DURATION - vgc->dt_scanline);
+        break;
+    }
+    case HIRAV_IWM:
+        if (!(mmio->dev_iwm.io_flags & CLEM_IWM_FLAG_DRIVE_ON))
+            due = HIRAV_NEVER;
+        break;
+    case HIRAV_SCC:
+        if (!(mmio->dev_scc.channel[0].regs[CLEM_SCC_WR3_RECV_CONTROL] & CLEM_SCC_RX_ENABLE) &&
+            !(mmio->dev_scc.channel[0].regs[CLEM_SCC_WR5_XMIT_CONTROL] & CLEM_SCC_TX_ENABLE) &&
+            !(mmio->dev_scc.channel[1].regs[CLEM_SCC_WR3_RECV_CONTROL] & CLEM_SCC_RX_ENABLE) &&
+            !(mmio->dev_scc.channel[1].regs[CLEM_SCC_WR5_XMIT_CONTROL] & CLEM_SCC_TX_ENABLE))
+            due = HIRAV_NEVER;
+        break;
+    case HIRAV_SOUND: {
+        const struct ClemensDeviceAudio *glu = &mmio->dev_audio;
+        const struct ClemensDeviceEnsoniq *doc = &glu->doc;
+        const unsigned osc_cnt = (doc->reg[CLEM_ENSONIQ_REG_OSC_ENABLE] >> 1) + 1;
+        for (i = 0; i < osc_cnt; ++i) {
+            const uint8_t ctl = doc->reg[CLEM_ENSONIQ_REG_OSC_CTRL + i];
+            if (!(ctl & CLEM_ENSONIQ_OSC_CTL_HALT) && (ctl & CLEM_ENSONIQ_OSC_CTL_IE))
+                break;
+        }
+        if (i < osc_cnt)
+            break;
+        due = glu->dt_mix_sample > 0
+                  ? glu->ts_last_frame + (glu->dt_mix_sample - glu->dt_mix_frame)
+                  : HIRAV_NEVER;
+        break;
+    }
+    case HIRAV_GAMEPORT:
+        due = HIRAV_NEVER;
+        for (i = 0; i < 4; ++i)
+            if (mmio->dev_adb.gameport.paddle_timer_state[i] &&
+                mmio->dev_adb.gameport.paddle_timer_ns[i])
+                due = 0;
+        break;
+    case HIRAV_ADB:
+        if (mmio->dev_adb.state != HIRAV_ADB_STATE_CMD_DATA && !mmio->dev_adb.irq_dispatch) {
+            mmio->hirav_adb_m2_due =
+                mmio->mega2_cycles + (CLEM_MEGA2_CYCLES_PER_60TH - mmio->dev_adb.poll_timer_us);
+            return;
+        }
+        mmio->hirav_adb_m2_due = 0;
+        return;
+    }
+    mmio->hirav_due_ts[d] = due;
+}
+
+/* Every device to the clock of the last clemens_emulate_mmio: where upstream
+   has them while an instruction runs. Then they all sync at its end. */
+void hirav_mmio_catch_up(ClemensMMIO *mmio) {
+    struct ClemensClock clock;
+    unsigned d;
+    if (mmio->state_type != kClemensMMIOStateType_Active)
+        return;
+    clock.ts = mmio->hirav_sync_ts;
+    clock.ref_step = CLEM_CLOCKS_PHI0_CYCLE;
+    for (d = 0; d <= HIRAV_ADB; ++d) {
+        if (mmio->hirav_last_ts[d] != clock.ts)
+            _hirav_sync_device(mmio, d, &clock);
+    }
+    mmio->hirav_dirty = true;
+}
+#endif
+
 void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
     struct Clemens65C816 *cpu = &clem->cpu;
     struct ClemensClock clock;
@@ -494,6 +638,9 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         clem_iwm_speed_disk_gate(mmio, &clem->tspec);
 
         mmio->state_type = kClemensMMIOStateType_Active;
+#if defined(HIRAV)
+        mmio->hirav_dirty = true; /* every device syncs at the next step */
+#endif
         return;
     }
     if (mmio->state_type != kClemensMMIOStateType_Active)
@@ -577,6 +724,21 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         }
     }
 
+#if defined(HIRAV)
+    /* Hira-V: each device when it is due (above); all of them after an I/O
+       access. In upstream's order. */
+    mmio->hirav_sync_ts = clock.ts;
+    for (i = 0; i <= HIRAV_ADB; ++i) {
+        const bool due = i == HIRAV_ADB ? mmio->mega2_cycles >= mmio->hirav_adb_m2_due
+                                        : clock.ts >= mmio->hirav_due_ts[i];
+        if (mmio->hirav_dirty || due) {
+            _hirav_sync_device(mmio, i, &clock);
+            _hirav_schedule(mmio, i, clock.ref_step);
+        }
+    }
+    mmio->hirav_dirty = false;
+    (void)m2mem;
+#else
     clem_vgc_sync(&mmio->vgc, &clock, clem->mem.mega2_bank_map[0], clem->mem.mega2_bank_map[1]);
     clem_iwm_glu_sync(&mmio->dev_iwm, &mmio->active_drives, &clem->tspec);
     clem_scc_glu_sync(&mmio->dev_scc, &clock);
@@ -588,6 +750,7 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
        ADB should use clocks like all other subsystems (ADB was the second subsystem written
        for this emulator!) */
     clem_adb_glu_sync(&mmio->dev_adb, &m2mem, delta_mega2_cycles);
+#endif
 
     while (mmio->timer_60hz_us >= CLEM_MEGA2_CYCLES_PER_60TH) {
         clem_timer_sync(&mmio->dev_timer, CLEM_MEGA2_CYCLES_PER_60TH);

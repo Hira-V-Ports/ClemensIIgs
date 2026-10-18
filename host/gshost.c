@@ -112,7 +112,43 @@ int main(int argc, char ** argv)
 	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
 	const char * out = argc > 3 ? argv[3] : "gshost";
 	FILE * txt = fopen(path, "w");
+	// GSHOST_INPUT: before frame F, items separated by ',':
+	//   F:k:CODE:DOWN   an ADB key (hex code) down (1) or up (0)
+	//   F:m:X:Y:B       the mouse at canvas (X, Y), button B
+	//   F:doc           an Ensoniq oscillator started, running, interrupting at each wrap
+	//   F:p:BANK:ADDR:V a byte poked (hex)
+	//   F:j:X:Y:B       joystick 0 (paddles 0-1023, buttons)
+	static char input[4096];
+	snprintf(input, sizeof input, "%s", getenv("GSHOST_INPUT") ? getenv("GSHOST_INPUT") : "");
 	for (int i = 0; i < frames; i++) {
+		for (char * item = input; *item; ) {
+			char * end = strchr(item, ',');
+			char one[128];
+			snprintf(one, sizeof one, "%.*s", end ? (int)(end - item) : (int)strlen(item), item);
+			item = end ? end + 1 : item + strlen(item);
+			int f = atoi(one);
+			if (f != i) continue;
+			char * c = strchr(one, ':');
+			if (!c) continue;
+			unsigned a = 0, b = 0, d = 0;
+			if (c[1] == 'k' && sscanf(c + 3, "%x:%u", &a, &b) == 2) clemv_key(a, (int)b, 0);
+			else if (c[1] == 'm' && sscanf(c + 3, "%u:%u:%u", &a, &b, &d) == 3) clemv_mouse((int)a, (int)b, (int)d);
+			else if (c[1] == 'j' && sscanf(c + 3, "%u:%u:%u", &a, &b, &d) == 3) clemv_paddle((int)a, (int)b, d);
+			else if (c[1] == 'p' && sscanf(c + 3, "%x:%x:%x", &a, &b, &d) == 3) clemv_poke(a, b, d);
+			else if (!strcmp(c + 1, "doc")) {
+				// the wave RAM: 256 bytes of 0x80 (0 would halt it), auto-increment
+				clemv_poke(0xe0, 0xc03c, 0x60); clemv_poke(0xe0, 0xc03e, 0); clemv_poke(0xe0, 0xc03f, 0);
+				for (int k = 0; k < 256; k++) clemv_poke(0xe0, 0xc03d, 0x80 + (k & 0x3f));
+				// oscillator 0: frequency, volume, table at 0 (256 bytes), free-run with IE
+				static const unsigned regs[][2] = { {0x00, 0x80}, {0x20, 0x02}, {0x40, 0xff}, {0x80, 0x00},
+					{0xc0, 0x00}, {0xe1, 0x02}, {0xa0, 0x08} };
+				clemv_poke(0xe0, 0xc03c, 0x0f);
+				for (unsigned k = 0; k < sizeof regs / sizeof regs[0]; k++) {
+					clemv_poke(0xe0, 0xc03e, regs[k][0]);
+					clemv_poke(0xe0, 0xc03d, regs[k][1]);
+				}
+			}
+		}
 		clemv_frame();
 		if (txt) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
 		clemv_draw(s_canvas, CLEMV_W, (unsigned)i, s_palette);

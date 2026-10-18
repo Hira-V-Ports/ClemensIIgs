@@ -1,4 +1,7 @@
 #include "clem_mmio.h"
+#if defined(HIRAV)
+void hirav_mmio_catch_up(ClemensMMIO *mmio); /* emulator_mmio.c */
+#endif
 #include "clem_debug.h"
 #include "clem_drive.h"
 #include "clem_mem.h"
@@ -607,6 +610,10 @@ static uint8_t _clem_mmio_floating_bus(ClemensMMIO *mmio, struct ClemensTimeSpec
 
 uint8_t clem_mmio_read(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec, uint16_t addr,
                        uint8_t flags, bool *mega2_access) {
+#if defined(HIRAV)
+    /* Hira-V: the devices as upstream has them here (emulator_mmio.c) */
+    hirav_mmio_catch_up(mmio);
+#endif
     struct ClemensClock ref_clock;
     uint8_t result = 0x00;
     uint8_t ioreg = addr & 0xff;
@@ -963,6 +970,10 @@ static void _clem_mmio_card_io_write(ClemensCard *card, struct ClemensClock *clo
 
 void clem_mmio_write(ClemensMMIO *mmio, struct ClemensTimeSpec *tspec, uint8_t data, uint16_t addr,
                      uint8_t flags, bool *mega2_access) {
+#if defined(HIRAV)
+    /* Hira-V: the devices as upstream has them here (emulator_mmio.c) */
+    hirav_mmio_catch_up(mmio);
+#endif
     struct ClemensClock ref_clock;
     bool is_noop = (flags & CLEM_OP_IO_NO_OP) != 0;
     uint8_t ioreg = (addr & 0xff);
