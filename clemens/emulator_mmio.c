@@ -693,6 +693,10 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
         mmio->state_type = kClemensMMIOStateType_Active;
 #if defined(HIRAV)
         mmio->hirav_dirty = HIRAV_ALL | HIRAV_IO_ANY; /* every device syncs at the next step */
+        mmio->hirav_cards = false;
+        for (i = 0; i < CLEM_CARD_SLOT_COUNT; ++i)
+            if (mmio->card_slot[i])
+                mmio->hirav_cards = true;
 #endif
         return;
     }
@@ -747,6 +751,26 @@ void clemens_emulate_mmio(ClemensMachine *clem, ClemensMMIO *mmio) {
 #endif
     mmio->mega2_cycles += delta_mega2_cycles;
     mmio->timer_60hz_us += delta_mega2_cycles;
+
+#if defined(HIRAV)
+    /* Hira-V: the common step -- no I/O, nothing due, no 60 Hz tick, no card.
+       Then nothing below changes anything: no device syncs, the gate is not
+       called, and the IRQ and NMI lines are made of fields only a sync, a
+       tick or I/O change, so they (and the pins) are as the last step left
+       them. Only the CPU's IRQ/NMI entry, which its own flags decide. */
+    if (!mmio->hirav_dirty && !mmio->hirav_cards &&
+        clem->tspec.clocks_spent < mmio->hirav_next_due &&
+        mmio->mega2_cycles < mmio->hirav_adb_m2_due &&
+        mmio->timer_60hz_us < CLEM_MEGA2_CYCLES_PER_60TH) {
+        mmio->hirav_sync_ts = clem->tspec.clocks_spent;
+        if (!cpu->pins.irqbIn && cpu->state_type == kClemensCPUStateType_Execute &&
+            !(cpu->regs.P & kClemensCPUStatus_IRQDisable))
+            cpu->state_type = kClemensCPUStateType_IRQ;
+        if (!cpu->pins.nmibIn)
+            cpu->state_type = kClemensCPUStateType_NMI;
+        return;
+    }
+#endif
 
     m2mem.e0_bank = mmio->e0_bank;
     m2mem.e1_bank = mmio->e1_bank;
