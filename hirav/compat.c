@@ -10,7 +10,6 @@
 //     fails (disk images are read by the frontend and handed over).
 //   - <string.h>, strdup, strcasecmp, basename, rindex; rand, random.
 //   - time, localtime_r: Hira-V's time of day, local; ctime.
-//   - sinf: the Mega II's test tone (clem_audio.c).
 //   - newlib's _ctype_ (tolower, isupper ...) and _impure_ptr (stdout and
 //     stderr are read from it before the call).
 //   - libgcc's 64-bit helpers: division (its version reads __clz_tab
@@ -403,19 +402,6 @@ unsigned long long __bswapdi2(unsigned long long x)
 
 
 /*
- *  <math.h>: sinf, for the Mega II's test tone (clem_audio.c)
+ *  <math.h>: sinf (the Mega II's test tone, clem_audio.c) is the math
+ *  library's (payload/libm/, linked into every program).
  */
-
-// x reduced to [-pi, pi] by whole turns (magic-constant rounding: no libm
-// floor), then a Taylor series to x^13 -- the tone's amplitude, not physics.
-float sinf(float x)
-{
-	const double kTwoPi = 6.28318530717958647692, kMagic = 6755399441055744.0;
-	double d = x;
-	const double turns = (d / kTwoPi + kMagic) - kMagic;
-	d -= turns * kTwoPi;
-	const double d2 = d * d;
-	double t = d, s = d;
-	for (int k = 1; k <= 6; ++k) { t *= -d2 / ((2 * k) * (2 * k + 1)); s += t; }
-	return (float)s;
-}
