@@ -403,5 +403,5 @@ unsigned long long __bswapdi2(unsigned long long x)
 
 /*
  *  <math.h>: sinf (the Mega II's test tone, clem_audio.c) is the math
- *  library's (payload/libm/, linked into every program).
+ *  library's (payload/umath/, linked into every program).
  */
