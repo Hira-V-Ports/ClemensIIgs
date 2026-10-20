@@ -18,7 +18,7 @@ its cards (the Mockingboard).
 |---|---|
 | `clemens/` | the core, as upstream, with the changes below |
 | `hirav/glue.c` | the machine around it: init, the frame loop, disks, sound out, keys, mouse, paddles, typing |
-| `hirav/picture.c` | the picture on the GPU's surfaces: an INDEXED8 canvas and a 1-bit text layer |
+| `hirav/picture.c` | the picture on the GPU's surfaces: a WM_INDEXED4 canvas (a palette a row), magnified 1 x 2, and a 1-bit text layer |
 | `hirav/compat.c`, `hirav/sys.cpp` | the C library the core calls (newlib's headers, nothing linked) |
 | `hirav/clemv_api.h` | the machine as the frontend sees it (plain C) |
 | `clemens.cpp` | the frontend: window, sound, keys, files, settings |

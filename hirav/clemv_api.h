@@ -22,8 +22,8 @@ void clemv_frame(void);
 void clemv_sound(int16_t * out, unsigned n);
 
 // A key of the ADB keyboard (CLEM_ADB_KEY_*: Apple's key codes) down or up,
-// with Caps Lock's state. The mouse: where it is on the canvas (CLEMV_W x
-// CLEMV_H) and its button -- the IIgs's own cursor follows it there.
+// with Caps Lock's state. The mouse: where it is on the picture (CLEMV_W x
+// CLEMV_SHOWN_H) and its button -- the IIgs's own cursor follows it there.
 void clemv_key(unsigned adb, int down, int caps);
 void clemv_mouse(int x, int y, int button);
 // Joystick 0: paddles 0 and 1 at x, y (0-1023), buttons 0 and 1 (bits).
@@ -41,16 +41,24 @@ void clemv_type(const char * text, unsigned at_frame);
 int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * ext);
 
 // THE PICTURE (hirav/picture.c), on the GPU's surfaces:
-//   the canvas, CLEMV_W x CLEMV_H palette indices (INDEXED8), its palette;
+//   the canvas, CLEMV_W x CLEMV_H 4-bit palette indices (WM_INDEXED4: each
+//   row its 16 colours, CLEMV_ROW_PALETTE bytes, then its pixels, two a byte,
+//   the left one low; CLEMV_STRIDE bytes a row at least), each row shown
+//   CLEMV_SHOWN_H / CLEMV_H times (WM_MAGNIFY 1 x 2): the picture is CLEMV_W x
+//   CLEMV_SHOWN_H;
 //   the text layer, CLEMV_TEXT_LINES lines of CLEMV_TEXT_W x CLEMV_TEXT_H at
-//   (CLEMV_TEXT_X, CLEMV_TEXT_Y), one bit a pixel, each line's palette
+//   (CLEMV_TEXT_X, CLEMV_TEXT_Y) on the picture, one bit a pixel, each line's palette
 //   [0] background, [1] ink (wm_text's layout: the window manager's memory).
 // clemv_picture_setup once, with the text layer and the //e's video ROM
 // (4 KiB, the character set); clemv_draw after each frame, into the canvas
 // buffer `buffer` (0-2: what it last showed is remembered, a row redrawn only
-// if it changed) -- nonzero if the palette changed (written to `palette`).
+// if it changed), the picture `xoff` pixels into each row (a multiple of 4;
+// the row's palette is always at its start) -- nonzero if the palettes changed.
 #define CLEMV_W 640
-#define CLEMV_H 400
+#define CLEMV_H 200
+#define CLEMV_SHOWN_H 400
+#define CLEMV_ROW_PALETTE 64
+#define CLEMV_STRIDE (CLEMV_ROW_PALETTE + CLEMV_W / 2)
 #define CLEMV_TEXT_X 40
 #define CLEMV_TEXT_Y 8
 #define CLEMV_TEXT_W 560
@@ -58,7 +66,10 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 #define CLEMV_TEXT_LINES 24
 void clemv_picture_setup(uint8_t * text_bits, uint32_t text_stride, uint32_t text_line_bytes,
                          uint32_t * text_pals, const uint8_t * charrom);
-int clemv_draw(uint8_t * canvas, uint32_t stride, unsigned buffer, uint32_t * palette);
+int clemv_draw(uint8_t * canvas, uint32_t stride, unsigned xoff, unsigned buffer);
+// 640 mode blended (nonzero) or exact: each pair of pixels the average of its
+// two colours, as the IIgs's monitor blurred them, or each pixel its own.
+void clemv_blend640(int on);
 
 // For measuring: the CPU steps the last frame took (instructions and the
 // like), and the 40-column text page as 24 lines of 40 ASCII characters.

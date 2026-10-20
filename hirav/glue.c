@@ -397,14 +397,14 @@ clemv_insert(
 }
 
 int clemv_picture(ClemensMachine *machine, ClemensMMIO *mmio, uint8_t *canvas, uint32_t stride,
-		unsigned buffer, uint32_t *palette);		// picture.c
+		unsigned xoff, unsigned buffer);		// picture.c
 
 int
 clemv_draw(
 		uint8_t * canvas,
 		uint32_t stride,
-		unsigned buffer,
-		uint32_t * palette)
+		unsigned xoff,
+		unsigned buffer)
 {
-	return clemv_picture(s_machine, s_mmio, canvas, stride, buffer % 3, palette);
+	return clemv_picture(s_machine, s_mmio, canvas, stride, xoff, buffer % 3);
 }

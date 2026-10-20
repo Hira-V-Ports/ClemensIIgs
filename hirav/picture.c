@@ -1,20 +1,32 @@
 // picture.c -- the IIgs's screen on Hira-V's GPU (Model C2): the pictures,
-// as palette indices on an INDEXED8 canvas, and text, on a 1-bit text layer
+// as 4-bit palette indices on an INDEXED4 canvas, and text, on a 1-bit text layer
 // (Hira-V; not part of Clemens). Clemens's own host draws with shaders; its
 // render.c does hi-res and double hi-res (into indices, as here).
 //
-// THE CANVAS is 640 x 400: Super Hi-Res's 200 lines twice (320 mode two
-// pixels a dot), or the Apple II modes' 560 x 384 (192 lines twice) in a
-// 40 x 8 border of the border colour. Its palette is the GPU's:
+// THE CANVAS is 640 x 200, each row shown twice (the window is magnified 1 x
+// 2: the window manager sends each row twice, the CPU never copies it): Super
+// Hi-Res's 200 lines (320 mode two pixels a dot), or the Apple II modes' 560 x
+// 192 in a 40 x 4 border of the border colour -- the picture 640 x 400, as a
+// monitor shows it. Each canvas ROW has its own 16 colours (WM_INDEXED4: the
+// row's palette, then its pixels, two a byte, the left one low):
 //
-//   - Super Hi-Res: entry (palette << 4) | colour -- exactly the IIgs's 16
-//     palettes of 16 colours, from its palette RAM ($E1:9E00). The CPU only
-//     spreads each line's nibbles (or 640 mode's pairs) into bytes and adds
-//     the line's palette: one table look-up and one word store for 4 pixels.
+//   - Super Hi-Res: a line's palette is the one its SCB names, from the palette
+//     RAM ($E1:9E00), its pixels that palette's colour numbers: 320 mode's
+//     nibbles each twice, 640 mode's 2-bit pixels each the entry its column
+//     takes (+8, +12, +0, +4 -- so the thin lines of the Finder's dithering are
+//     exactly the IIgs's). One table look-up and one 16-bit store a byte.
 //     (A picture that changes palettes during the frame -- "3200 colours" --
-//     shows the palettes as the frame ends.)
-//   - the Apple II modes: lo-res and double hi-res colour c at c << 4,
-//     hi-res colour h at (h << 5) + 16 (render.c's), the border at 1.
+//     shows the palettes as the frame ends.) BLENDED (clemv_blend640), a 640
+//     mode line shows each pair of pixels as the average of its two colours,
+//     as a monitor did: the Finder's dithered thin lines are solid colours. A
+//     pair is one of 32 blends (its two 2-bit pixels from columns +8 and +12,
+//     or +0 and +4), so the row's palette is the ones the line uses -- a line
+//     that would need more than 16 different colours is drawn exactly instead.
+//   - the Apple II modes: every row the mode's colours -- lo-res's 16 (the
+//     border one of them), double hi-res's 16 in its order (likewise), hi-res's
+//     8 and the border as 8. They are drawn as before, a byte a pixel (lo-res
+//     and double hi-res colour c as c << 4, hi-res colour h as (h << 5) + 16,
+//     render.c's; the border 1), into a line apart, and packed into the row.
 //
 // A canvas row is drawn only if what it shows changed since that BUFFER last
 // drew it (the frontend's three, each a frame or two behind): a static screen
@@ -36,9 +48,10 @@
 #include "clemv_api.h"
 
 #define CANVAS_W	640
-#define CANVAS_H	400
+#define CANVAS_H	200
+#define PAL_BYTES	64		// a row's palette, its first bytes (WM_INDEXED4)
 #define A2_X		40		// the Apple II modes' picture in the canvas
-#define A2_Y		8
+#define A2_Y		4
 #define BUFFERS		3
 #define BORDER_IX	1
 
@@ -72,10 +85,9 @@ static uint32_t *	s_pals;
 static const uint8_t *s_charrom;
 
 // What each buffer's rows show, and what each text line shows.
-static uint32_t		s_row_sig[BUFFERS][CANVAS_H / 2];
+static uint32_t		s_row_sig[BUFFERS][200];
 static uint32_t		s_frame_sig[BUFFERS];		// the mode, page and border it was drawn with
 static uint32_t		s_text_sig[24];
-static uint32_t		s_palette_sig = 1;
 
 // Super Hi-Res, exactly: a copy of what the screen (and the SCBs, and the
 // palette RAM) held when last looked at, the frame each row last changed, and
@@ -87,7 +99,17 @@ static uint32_t		s_shr_changed[200];
 static uint32_t		s_shr_drawn[BUFFERS][200];
 static uint32_t		s_pic_frame = 1;
 static uint8_t		s_pal_last[512];
-static int			s_pal_mode = -1;			// what s_palette_sig / s_pal_last were taken in
+static int			s_pal_mode = -1;			// what s_pal_last was taken in
+static uint32_t		s_pal_frame = 1;			// the frame s_shr_pal last changed
+static uint32_t		s_pal_drawn[BUFFERS];		// the frame each buffer's row palettes were last written
+
+// The palettes: Super Hi-Res's 16 (the palette RAM's), or the Apple II mode's,
+// and the Apple II modes' byte-a-pixel colours to theirs (s_to4)
+static uint32_t		s_shr_pal[16][16];
+static uint32_t		s_a2_pal[16];
+static uint8_t		s_to4[256];
+static uint8_t		s_line[CANVAS_W];			// an Apple II mode's line, a byte a pixel
+static int			s_blend;					// 640 mode's pairs blended (clemv_blend640; kept across a setup)
 
 static int
 differs(const uint8_t *a, const uint8_t *b, unsigned words)
@@ -99,8 +121,8 @@ differs(const uint8_t *a, const uint8_t *b, unsigned words)
 	return 0;
 }
 
-// Super Hi-Res: a byte to its 4 canvas pixels (one word), before the palette
-static uint32_t		s_shr320[256], s_shr640[256];
+// Super Hi-Res: a byte to its 4 canvas pixels (two bytes of nibbles)
+static uint16_t		s_shr320[256], s_shr640[256];
 
 static uint32_t
 sig_of(const uint8_t *p, unsigned n, uint32_t h)
@@ -124,11 +146,11 @@ clemv_picture_setup(
 	s_pals = text_pals;
 	s_charrom = charrom;
 	for (unsigned b = 0; b < 256; b++) {
-		const uint32_t hi = b >> 4, lo = b & 15;
-		s_shr320[b] = hi | (hi << 8) | (lo << 16) | (lo << 24);
+		const unsigned hi = b >> 4, lo = b & 15;
+		s_shr320[b] = (uint16_t)(hi | (hi << 4) | (lo << 8) | (lo << 12));
 		// 640 mode: four 2-bit pixels, from palette columns +8, +12, +0, +4
-		s_shr640[b] = (8 + (b >> 6)) | ((12 + ((b >> 4) & 3)) << 8) |
-				((0 + ((b >> 2) & 3)) << 16) | ((4u + (b & 3)) << 24);
+		s_shr640[b] = (uint16_t)((8 + (b >> 6)) | ((12 + ((b >> 4) & 3)) << 4) |
+				((0 + ((b >> 2) & 3)) << 8) | ((4u + (b & 3)) << 12));
 	}
 	memset(s_row_sig, 0xff, sizeof(s_row_sig));
 	memset(s_frame_sig, 0xff, sizeof(s_frame_sig));
@@ -142,65 +164,128 @@ clemv_picture_setup(
 		s_shr_changed[y] = 1;
 	memset(s_shr_drawn, 0, sizeof(s_shr_drawn));
 	s_pal_mode = -1;
+	s_pal_frame = 1;
+	memset(s_pal_drawn, 0, sizeof(s_pal_drawn));
 	memset(s_text_sig, 0xff, sizeof(s_text_sig));
 }
 
-// Super Hi-Res line y (0-199) into canvas rows 2y and 2y + 1.
+// Two colours averaged, each channel (rounding down).
+static uint32_t
+average(uint32_t a, uint32_t b)
+{
+	return ((a & 0xfefefefeu) >> 1) + ((b & 0xfefefefeu) >> 1) + (a & b & 0x01010101u);
+}
+
+// A 640 mode line, blended, into canvas row y: each pair of pixels one colour,
+// the row's palette the line's blends. 0 if it needs more than 16 colours.
+static int
+shr_row_blended(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *src,
+		const uint32_t *pal, unsigned y)
+{
+	// which of the 32 blends the line uses: a byte's high nibble is a pair
+	// from columns +8 and +12, its low nibble one from +0 and +4
+	uint32_t used = 0;
+	for (unsigned x = 0; x < 160; x++)
+		used |= (1u << (src[x] >> 4)) | (0x10000u << (src[x] & 15));
+	uint32_t row_pal[16];
+	uint8_t ix[32];
+	unsigned n = 0;
+	for (unsigned c = 0; c < 32; c++) {
+		if (!(used >> c & 1))
+			continue;
+		const unsigned p = c & 15;
+		const uint32_t colour = c < 16 ? average(pal[8 + (p >> 2)], pal[12 + (p & 3)])
+				: average(pal[p >> 2], pal[4 + (p & 3)]);
+		unsigned k = 0;
+		while (k < n && row_pal[k] != colour)
+			k++;
+		if (k == n) {
+			if (n == 16)
+				return 0;
+			row_pal[n++] = colour;
+		}
+		ix[c] = (uint8_t)(k * 0x11);			// both pixels of the pair
+	}
+	while (n < 16)
+		row_pal[n++] = 0xff000000u;
+	uint8_t *row = canvas + y * stride;
+	memcpy(row, row_pal, PAL_BYTES);
+	uint8_t *o = row + PAL_BYTES + xoff / 2;
+	for (unsigned x = 0; x < 160; x++) {
+		o[2 * x] = ix[src[x] >> 4];
+		o[2 * x + 1] = ix[16 + (src[x] & 15)];
+	}
+	return 1;
+}
+
+// Super Hi-Res line y (0-199) into canvas row y: its palette, its pixels (the
+// picture `xoff` pixels into the row, a multiple of 4).
 static void
-shr_row(uint8_t *canvas, uint32_t stride, const uint8_t *e1, unsigned y)
+shr_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *e1, unsigned y)
 {
 	const uint8_t scb = e1[0x9d00 + y];
 	const uint8_t *src = e1 + 0x2000 + y * 160;
-	uint32_t *out = (uint32_t *)(canvas + 2 * y * stride);
-	const uint32_t pal = (scb & 0x0f) * 0x10101010u;
+	if (s_blend && (scb & 0x80) && shr_row_blended(canvas, stride, xoff, src, s_shr_pal[scb & 0x0f], y))
+		return;
+	uint8_t *row = canvas + y * stride;
+	uint16_t *out = (uint16_t *)(row + PAL_BYTES + xoff / 2);
+	memcpy(row, s_shr_pal[scb & 0x0f], PAL_BYTES);
 	if (scb & 0x80) {
 		for (unsigned x = 0; x < 160; x++)
-			out[x] = s_shr640[src[x]] | pal;
+			out[x] = s_shr640[src[x]];
 	} else if (scb & 0x20) {
 		// fill mode: a 0 dot takes the colour to its left
 		uint8_t last = 0;
-		uint8_t *o = (uint8_t *)out;
 		for (unsigned x = 0; x < 160; x++) {
 			uint8_t hi = src[x] >> 4, lo = src[x] & 15;
 			if (hi) last = hi; else hi = last;
 			if (lo) last = lo; else lo = last;
-			const uint8_t p = (uint8_t)((scb & 0x0f) << 4);
-			o[0] = o[1] = p | hi;
-			o[2] = o[3] = p | lo;
-			o += 4;
+			out[x] = (uint16_t)(hi | (hi << 4) | (lo << 8) | (lo << 12));
 		}
 	} else {
 		for (unsigned x = 0; x < 160; x++)
-			out[x] = s_shr320[src[x]] | pal;
+			out[x] = s_shr320[src[x]];
 	}
-	memcpy(canvas + (2 * y + 1) * stride, out, CANVAS_W);
 }
 
-// The border band around the Apple II modes' picture.
+// An Apple II mode's line (s_line, a byte a pixel, 560 of them) packed into
+// canvas row y at the picture's place.
 static void
-border(uint8_t *canvas, uint32_t stride)
+pack_line(uint8_t *canvas, uint32_t stride, unsigned xoff, unsigned y)
 {
+	uint8_t *o = canvas + y * stride + PAL_BYTES + (xoff + A2_X) / 2;
+	for (unsigned x = 0; x < 560; x += 2)
+		*o++ = (uint8_t)(s_to4[s_line[x]] | (s_to4[s_line[x + 1]] << 4));
+}
+
+// Every row's palette (the Apple II mode's), and the border band around the
+// picture.
+static void
+border(uint8_t *canvas, uint32_t stride, unsigned xoff)
+{
+	const uint8_t b = (uint8_t)(s_to4[BORDER_IX] * 0x11);
 	for (unsigned y = 0; y < CANVAS_H; y++) {
 		uint8_t *row = canvas + y * stride;
-		if (y < A2_Y || y >= A2_Y + 384) {
-			memset(row, BORDER_IX, CANVAS_W);
+		memcpy(row, s_a2_pal, PAL_BYTES);
+		uint8_t *px = row + PAL_BYTES + xoff / 2;
+		if (y < A2_Y || y >= A2_Y + 192) {
+			memset(px, b, CANVAS_W / 2);
 		} else {
-			memset(row, BORDER_IX, A2_X);
-			memset(row + A2_X + 560, BORDER_IX, CANVAS_W - A2_X - 560);
+			memset(px, b, A2_X / 2);
+			memset(px + (A2_X + 560) / 2, b, (CANVAS_W - A2_X - 560) / 2);
 		}
 	}
 }
 
 // Lo-res text row r (0-23): two blocks of 4 lines, 40 (or 80, double lo-res)
-// across, into canvas rows A2_Y + 16r .. +15.
+// across, into canvas rows A2_Y + 8r .. +7.
 static void
-lores_row(uint8_t *canvas, uint32_t stride, const uint8_t *main, const uint8_t *aux,
+lores_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *main, const uint8_t *aux,
 		unsigned offset, unsigned r, int dbl)
 {
-	uint8_t *top = canvas + (A2_Y + 16 * r) * stride + A2_X;
 	for (unsigned half = 0; half < 2; half++) {
-		uint8_t *row = top + 8 * half * stride;
-		uint8_t *o = row;
+		const unsigned y = A2_Y + 8 * r + 4 * half;
+		uint8_t *o = s_line;
 		for (unsigned c = 0; c < 40; c++) {
 			if (dbl) {
 				// the aux column's colour is its nibble rotated left one
@@ -216,8 +301,10 @@ lores_row(uint8_t *canvas, uint32_t stride, const uint8_t *main, const uint8_t *
 			}
 			o += 14;
 		}
-		for (unsigned k = 1; k < 8; k++)
-			memcpy(row + k * stride, row, 560);
+		pack_line(canvas, stride, xoff, y);
+		uint8_t *px = canvas + y * stride + PAL_BYTES + (xoff + A2_X) / 2;
+		for (unsigned k = 1; k < 4; k++)
+			memcpy(px + k * stride, px, 560 / 2);
 	}
 }
 
@@ -272,8 +359,8 @@ clemv_picture(
 		ClemensMMIO *mmio,
 		uint8_t *canvas,
 		uint32_t stride,
-		unsigned buffer,
-		uint32_t *palette)
+		unsigned xoff,
+		unsigned buffer)
 {
 	const struct ClemensVGC *vgc = &mmio->vgc;
 	const uint8_t *e0 = machine->mem.mega2_bank_map[0], *e1 = machine->mem.mega2_bank_map[1];
@@ -292,53 +379,61 @@ clemv_picture(
 	const unsigned border_c = mmio->dev_rtc.ctl_c034 & 0x0f;
 	int changed = 0;
 
-	// The palette: the palette RAM (compared with its copy), or the Apple II
-	// modes' colours (by mode and border)
+	// The palettes: the palette RAM's (compared with its copy), or the Apple
+	// II mode's colours (by mode and border: they are in the frame's signature)
 	++s_pic_frame;
-	int pal_new;
 	if (mode == MODE_SHR) {
-		pal_new = s_pal_mode != MODE_SHR || differs(e1 + 0x9e00, s_pal_last, 128);
-		if (pal_new)
+		if (s_pal_mode != MODE_SHR || differs(e1 + 0x9e00, s_pal_last, 128)) {
 			memcpy(s_pal_last, e1 + 0x9e00, 512);
-	} else {
-		const uint32_t pal_sig = (uint32_t)mode * 16 + border_c;
-		pal_new = s_pal_mode != mode || pal_sig != s_palette_sig;
-		s_palette_sig = pal_sig;
-	}
-	s_pal_mode = mode;
-	if (pal_new) {
-		changed = 1;
-		if (mode == MODE_SHR) {
 			for (unsigned i = 0; i < 256; i++) {
 				const unsigned w = e1[0x9e00 + 2 * i] | (e1[0x9e01 + 2 * i] << 8);
 				const unsigned r = (w >> 8) & 15, g = (w >> 4) & 15, b = w & 15;
-				palette[i] = 0xff000000u | ((b * 17) << 16) | ((g * 17) << 8) | (r * 17);
+				s_shr_pal[i >> 4][i & 15] = 0xff000000u | ((b * 17) << 16) | ((g * 17) << 8) | (r * 17);
 			}
-		} else {
-			for (unsigned i = 0; i < 256; i++)
-				palette[i] = 0xff000000u;
-			const uint32_t *sixteen = (mode == MODE_DHIRES) ? kDblHires : kGr16;
-			for (unsigned c = 0; c < 16; c++)
-				palette[c << 4] = sixteen[c];
-			if (mode == MODE_HIRES)
-				for (unsigned h = 0; h < 8; h++)
-					palette[(h << 5) + 16] = kHires[h];
-			palette[BORDER_IX] = kGr16[border_c];
+			s_pal_frame = s_pic_frame;
+			changed = 1;
+			// a blended line's palette is made from its pixels: drawn again
+			if (s_blend)
+				for (unsigned y = 0; y < 200; y++)
+					if (e1[0x9d00 + y] & 0x80)
+						s_shr_changed[y] = s_pic_frame;
 		}
+	} else if (s_pal_mode != mode || s_a2_pal[15] == 0 ||
+			s_a2_pal[s_to4[BORDER_IX]] != kGr16[border_c]) {
+		// lo-res's 16 colours and double hi-res's (each with the border one
+		// of them), or hi-res's 8 and the border as 8
+		const uint32_t *sixteen = (mode == MODE_DHIRES) ? kDblHires : kGr16;
+		for (unsigned v = 0; v < 256; v++)
+			s_to4[v] = (uint8_t)(mode == MODE_HIRES ? (v >> 5) & 7 : v >> 4);
+		if (mode == MODE_HIRES) {
+			for (unsigned c = 0; c < 16; c++)
+				s_a2_pal[c] = c < 8 ? kHires[c] : 0xff000000u;
+			s_a2_pal[8] = kGr16[border_c];
+			s_to4[BORDER_IX] = 8;
+		} else {
+			for (unsigned c = 0; c < 16; c++) {
+				s_a2_pal[c] = sixteen[c];
+				if (sixteen[c] == kGr16[border_c])
+					s_to4[BORDER_IX] = (uint8_t)c;
+			}
+		}
+		changed = 1;
 	}
+	s_pal_mode = mode;
 
 	// What this buffer was last drawn as: a different mode or page redraws it
 	ClemensVideo video;
 	memset(&video, 0, sizeof(video));
 	const int page2 = (mmio->mmap_register & CLEM_MEM_IO_MMAP_TXTPAGE2) &&
 			!(mmio->mmap_register & CLEM_MEM_IO_MMAP_80COLSTORE);
-	uint32_t frame_sig = (uint32_t)mode * 4 + (uint32_t)page2 * 2 + (uint32_t)mixed;
+	uint32_t frame_sig = (uint32_t)mode * 4 + (uint32_t)page2 * 2 + (uint32_t)mixed +
+			(mode == MODE_SHR ? 0 : border_c * 64);
 	if (frame_sig != s_frame_sig[buffer]) {
 		s_frame_sig[buffer] = frame_sig;
 		memset(s_row_sig[buffer], 0xff, sizeof(s_row_sig[buffer]));
 		memset(s_shr_drawn[buffer], 0, sizeof(s_shr_drawn[buffer]));
 		if (mode != MODE_SHR)
-			border(canvas, stride);
+			border(canvas, stride, xoff);
 	}
 
 	if (mode == MODE_SHR) {
@@ -351,8 +446,15 @@ clemv_picture(
 			}
 			if (!s_shr_last || s_shr_drawn[buffer][y] < s_shr_changed[y]) {
 				s_shr_drawn[buffer][y] = s_pic_frame;
-				shr_row(canvas, stride, e1, y);
+				shr_row(canvas, stride, xoff, e1, y);
 			}
+		}
+		// palettes changed since this buffer last had them: every row's again
+		if (s_pal_drawn[buffer] < s_pal_frame) {
+			s_pal_drawn[buffer] = s_pic_frame;
+			for (unsigned y = 0; y < 200; y++)
+				if (!s_blend || !(e1[0x9d00 + y] & 0x80))	// a blended line was just drawn, palette and all
+					memcpy(canvas + y * stride, s_shr_pal[e1[0x9d00 + y] & 0x0f], PAL_BYTES);
 		}
 	} else if (mode != MODE_TEXT) {
 		clemens_get_graphics_video(&video, machine, mmio);
@@ -367,13 +469,15 @@ clemv_picture(
 				if (sig == s_row_sig[buffer][y])
 					continue;
 				s_row_sig[buffer][y] = sig;
-				// render.c, one scanline: it writes its two canvas rows from
-				// the texture pointer it is given
+				// render.c, one scanline: it writes two rows, `stride` apart,
+				// from the texture pointer it is given -- 0 apart, the one
+				// line, packed into its canvas row (the window manager shows it
+				// twice)
 				ClemensVideo one = video;
 				one.scanline_start = y;
 				one.scanline_count = 1;
-				clemens_render_graphics(&one, e0, e1, canvas + (A2_Y + 2 * y) * stride + A2_X, 560, 2,
-						stride);
+				clemens_render_graphics(&one, e0, e1, s_line, 560, 1, 0);
+				pack_line(canvas, stride, xoff, A2_Y + y);
 			}
 		} else {
 			const unsigned rows = mixed ? 20 : 24;
@@ -385,7 +489,7 @@ clemv_picture(
 				if (sig == s_row_sig[buffer][r])
 					continue;
 				s_row_sig[buffer][r] = sig;
-				lores_row(canvas, stride, e0, e1, off, r, mode == MODE_DLORES);
+				lores_row(canvas, stride, xoff, e0, e1, off, r, mode == MODE_DLORES);
 			}
 		}
 	}
@@ -425,4 +529,13 @@ clemv_picture(
 		s_pals[r * 8 + 1] = kGr16[vgc->text_fg_color & 15];
 	}
 	return changed;
+}
+
+void
+clemv_blend640(int on)
+{
+	if (!on == !s_blend)
+		return;
+	s_blend = on != 0;
+	memset(s_frame_sig, 0xff, sizeof(s_frame_sig));	// every buffer drawn again
 }

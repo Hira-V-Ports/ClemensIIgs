@@ -35,11 +35,11 @@ void srand(unsigned seed) { s_rand = seed; }
 static void say(const char * s) { fprintf(stderr, "%s\n", s); }
 
 // The window's surfaces, here in memory: the canvas (three buffers, drawn in
-// turn as the app's are), its palette, the text layer.
+// turn as the app's are; each row its palette, then its 4-bit pixels), the
+// text layer.
 #define TEXT_STRIDE 96
-static uint8_t s_canvases[3][CLEMV_W * CLEMV_H];
+static uint8_t s_canvases[3][CLEMV_STRIDE * CLEMV_H];
 static uint8_t * s_canvas = s_canvases[0];		// the one last drawn
-static uint32_t s_palette[256];
 static uint8_t s_text[CLEMV_TEXT_LINES * TEXT_STRIDE * CLEMV_TEXT_H];
 static uint32_t s_pals[CLEMV_TEXT_LINES * 8];
 
@@ -60,10 +60,16 @@ static void write_ppm(const char * path)
 {
 	FILE * f = fopen(path, "wb");
 	if (!f) return;
-	fprintf(f, "P6\n%d %d\n255\n", CLEMV_W, CLEMV_H);
-	for (int y = 0; y < CLEMV_H; y++)
+	fprintf(f, "P6\n%d %d\n255\n", CLEMV_W, CLEMV_SHOWN_H);
+	for (int y = 0; y < CLEMV_SHOWN_H; y++)
 		for (int x = 0; x < CLEMV_W; x++) {
-			uint32_t c = s_palette[s_canvas[y * CLEMV_W + x]];
+			// each canvas row shown CLEMV_SHOWN_H / CLEMV_H times, as on the
+			// screen; a pixel the low nibble (x even) or high of its byte,
+			// through its row's palette
+			const uint8_t * row = s_canvas + y / (CLEMV_SHOWN_H / CLEMV_H) * CLEMV_STRIDE;
+			const unsigned v = (row[CLEMV_ROW_PALETTE + x / 2] >> ((x & 1) * 4)) & 15;
+			uint32_t c;
+			memcpy(&c, row + v * 4, 4);
 			const int tx = x - CLEMV_TEXT_X, ty = y - CLEMV_TEXT_Y;
 			if (tx >= 0 && tx < CLEMV_TEXT_W && ty >= 0 && ty < CLEMV_TEXT_LINES * CLEMV_TEXT_H) {
 				const int line = ty / CLEMV_TEXT_H, row = ty % CLEMV_TEXT_H;
@@ -110,6 +116,8 @@ int main(int argc, char ** argv)
 		fclose(c);
 	}
 	clemv_picture_setup(s_text, TEXT_STRIDE, TEXT_STRIDE * CLEMV_TEXT_H, s_pals, charrom);
+	// GSHOST_BLEND: 640 mode's pairs blended (Clemens.app's --blend-640)
+	if (getenv("GSHOST_BLEND")) clemv_blend640(1);
 	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
 	const char * out = argc > 3 ? argv[3] : "gshost";
 	FILE * txt = fopen(path, "w");
@@ -162,13 +170,12 @@ int main(int argc, char ** argv)
 		// GSHOST_NOHASH: no per-frame hashes (for profiling the machine alone)
 		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
 		s_canvas = s_canvases[i % 3];
-		clemv_draw(s_canvas, CLEMV_W, (unsigned)i, s_palette);
+		clemv_draw(s_canvas, CLEMV_STRIDE, 0, (unsigned)i);
 		// GSHOST_PICHASH: a column more, the picture's hash (canvas, palette, text)
 		if (txt && pichash) {
 			uint32_t h = 2166136261u;
 			const uint32_t * w = (const uint32_t *)s_canvas;
 			for (unsigned k = 0; k < sizeof s_canvases[0] / 4; k++) h = (h ^ w[k]) * 16777619u;
-			for (unsigned k = 0; k < 256; k++) h = (h ^ s_palette[k]) * 16777619u;
 			w = (const uint32_t *)s_text;
 			for (unsigned k = 0; k < sizeof s_text / 4; k++) h = (h ^ w[k]) * 16777619u;
 			for (unsigned k = 0; k < sizeof s_pals / 4; k++) h = (h ^ s_pals[k]) * 16777619u;

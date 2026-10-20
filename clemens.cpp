@@ -6,6 +6,10 @@
 //   Clemens prodos.po            a 140K disk in 5.25" drive 1 (slot 6)
 //   Clemens A.2mg B.po           ...one in each, as their sizes say
 //   Clemens dos33 +RUN HELLO|    ...everything after the + typed 25 s in, | a RETURN
+//   ... --1x, --2x               the 640 x 400 picture once or twice as big (1x if
+//                                  not given), cut to what the screen holds
+//   ... --blend-640              Super Hi-Res 640 mode blended, as a monitor showed
+//                                  it (the setting blend640, below)
 //
 // THE CORE is Clemens's (Clemens/clemens/, Clemens/README.hira-v.md), the
 // machine around it hirav/glue.c, its picture hirav/picture.c, and the C
@@ -32,10 +36,12 @@
 // 800 a display frame, a surplus sample dropped now and then. The window asks
 // for WM_EV_FRAME, one a display frame: the display is the clock.
 //
-// THE PICTURE is 640 x 400 palette indices (WM_INDEXED8): Super Hi-Res's
-// 16 palettes are the canvas palette's 256 entries, so a palette change is a
-// palette write, not a redraw. Text is a 1-bit text layer of 24 lines over it,
-// the IIgs's text colours each line's palette (hirav/picture.c).
+// THE PICTURE is 640 x 400: a canvas of 640 x 200 4-bit palette indices,
+// each row its own 16 colours (WM_INDEXED4: Super Hi-Res's lines each the
+// palette its SCB names), magnified 1 x 2 -- the window manager shows each row
+// twice, the CPU draws it once (hirav/clemv_api.h's CLEMV_H, CLEMV_SHOWN_H).
+// Text is a 1-bit text layer of 24 lines over it, the IIgs's text colours each
+// line's palette (hirav/picture.c).
 //
 // THE KEYBOARD is the IIgs's ADB keyboard, key for key (Apple's key codes):
 //
@@ -48,6 +54,7 @@
 // Every 10 s it says what a display frame's emulation took; on closing, what
 // it measured.
 #include "libu.hpp"
+#include "magnify.hpp"
 #include "ucfg.hpp"
 #include "hirav/clemv_api.h"
 #include "ui/fit.hpp"
@@ -90,12 +97,11 @@ i16       g_samples[2048];
 i32  g_win = -1;
 u8*  g_canvas = nullptr;
 u32  g_stride = 0;
+u32  g_mag = 1;                           // the picture's scale (1..2): magnified g_mag x 2 * g_mag
 u32  g_cw = 0, g_ch = 0;
 u32  g_canvas_id = 0;
 i32  g_ox = 0, g_oy = 0;
 u8*  g_off = nullptr;
-u32* g_palette = nullptr;                  // the canvas's (the GPU's) 256 entries
-u32  g_colours[256];                       // what picture.c last made of them
 i32  g_shown = -1;
 u32  g_queue[kBuffers] = {};
 u32  g_queued = 0;
@@ -121,7 +127,10 @@ bool direct() { return g_cw >= CLEMV_W && g_ch >= CLEMV_H; }
 // time the picture moves (a resize): picture.c then redraws every line.
 bool make_text() {
     usys::WmText t{};
-    t.x = int16_t(g_ox + CLEMV_TEXT_X); t.y = int16_t(g_oy + CLEMV_TEXT_Y);
+    // in the client area's coordinates: the picture's, g_mag to a pixel (the
+    // text layer itself is not magnified: at 2x its lines are half size)
+    constexpr i32 kRows = CLEMV_SHOWN_H / CLEMV_H;
+    t.x = int16_t((g_ox + CLEMV_TEXT_X) * i32(g_mag)); t.y = int16_t((g_oy * kRows + CLEMV_TEXT_Y) * i32(g_mag));
     t.w = CLEMV_TEXT_W; t.line_h = CLEMV_TEXT_H; t.lines = CLEMV_TEXT_LINES; t.bpp = 1;
     if (wm_text(g_win, &t) < 0) { say("no text layer"); return false; }
     clemv_picture_setup(reinterpret_cast<u8*>(uintptr_t(t.bits)), t.stride, t.line_bytes,
@@ -132,7 +141,7 @@ bool make_text() {
 void layout() {
     g_ox = direct() ? i32(g_cw - CLEMV_W) / 2 & ~3 : 0;
     g_oy = direct() ? i32(g_ch - CLEMV_H) / 2 : 0;
-    if (!direct() && !g_off) g_off = static_cast<u8*>(malloc(CLEMV_W * CLEMV_H));
+    if (!direct() && !g_off) g_off = static_cast<u8*>(malloc(CLEMV_STRIDE * CLEMV_H));
     // every buffer black: the space around the picture stays so
     for (u32 b = 0; b < kBuffers; ++b) memset(g_canvas + b * g_stride * g_ch, 0, g_stride * g_ch);
     make_text();
@@ -170,16 +179,16 @@ void picture() {
     const u32 b = free_buffer();
     if (b == kBuffers) { ++g_drops; return; }
     u8* base = g_canvas + b * g_stride * g_ch;
-    bool changed;
     if (direct()) {
-        changed = clemv_draw(base + u32(g_oy) * g_stride + u32(g_ox), g_stride, b, g_colours);
+        clemv_draw(base + u32(g_oy) * g_stride, g_stride, u32(g_ox), b);
     } else {
-        // one off-screen picture (picture.c's buffer 0), its top left copied
-        changed = clemv_draw(g_off, CLEMV_W, 0, g_colours);
+        // one off-screen picture (picture.c's buffer 0), its top left copied:
+        // each row's palette and the pixels that fit
+        clemv_draw(g_off, CLEMV_STRIDE, 0, 0);
+        const u32 bytes = CLEMV_ROW_PALETTE + ((g_cw < CLEMV_W ? g_cw : CLEMV_W) + 1u) / 2u;
         for (u32 y = 0; y < g_ch && y < CLEMV_H; ++y)
-            memcpy(base + y * g_stride, g_off + y * CLEMV_W, g_cw < CLEMV_W ? g_cw : CLEMV_W);
+            memcpy(base + y * g_stride, g_off + y * CLEMV_STRIDE, bytes);
     }
-    if (changed) for (u32 i = 0; i < 256; ++i) g_palette[i] = g_colours[i];
     present(b);
 }
 
@@ -292,7 +301,10 @@ void release_all() {
 }
 
 void pointer(const usys::WmEvent& e) {
-    clemv_mouse(e.x - g_ox, e.y - g_oy, int(e.a & 1u));
+    // the client area's coordinates to the picture's: g_mag to a picture
+    // pixel, and the picture's rows CLEMV_SHOWN_H / CLEMV_H to a canvas row
+    constexpr i32 kRows = CLEMV_SHOWN_H / CLEMV_H;
+    clemv_mouse(e.x / i32(g_mag) - g_ox, e.y / i32(g_mag) - g_oy * kRows, int(e.a & 1u));
 }
 
 void resized(const usys::WmEvent& e) {
@@ -434,23 +446,29 @@ int insert(const char* path, u32* used) {
 // ---------------------------------------------------------------------------
 //  Setting up
 // ---------------------------------------------------------------------------
-bool open_window(const char* title, const ucfg::State& state) {
+bool open_window(const char* title, const ucfg::State& state, const Args& args) {
     usys::WmCreate req{};
     usys::WmGeometry geo{};
     const bool have_geo = wm_geometry(-1, &geo) == 0;
+    // 1x (640 x 400 is already the IIgs's picture, lines doubled) unless
+    // --1x or --2x, cut to what the screen holds (user/magnify.hpp); bigger
+    // is no use (3x is 1920 x 1200). The canvas's rows are shown 2 * g_mag times.
+    constexpr u32 kRows = CLEMV_SHOWN_H / CLEMV_H;
+    g_mag = magnify::choose(args, CLEMV_W, CLEMV_SHOWN_H, 1, have_geo ? &geo : nullptr);
+    if (g_mag > 2) g_mag = 2;
     req.w = CLEMV_W; req.h = CLEMV_H;
     req.bg = 0xFF000000u;
-    req.flags = usys::WM_INDEXED8 | usys::WM_FRAME_EVENTS;
+    req.flags = usys::WM_INDEXED4 | usys::WM_FRAME_EVENTS | magnify::flag(g_mag, g_mag * kRows);
     req.buffers = kBuffers;
     if (have_geo) {
-        ui::fit::Place p{-1, -1, i32(req.w), i32(req.h)};
+        ui::fit::Place p{-1, -1, i32(CLEMV_W * g_mag), i32(CLEMV_SHOWN_H * g_mag)};   // the window: magnified
         state.get("main.x", p.x); state.get("main.y", p.y);
         if (p.x < 0 && p.y < 0) {
             p.x = (geo.screen_w - (p.w + geo.left + geo.right)) / 2;
             p.y = (geo.screen_h - (p.h + geo.top + geo.bottom)) / 2;
         }
         p = ui::fit::window(p, ui::fit::Screen{geo.screen_w, geo.screen_h, geo.left, geo.top, geo.right, geo.bottom});
-        req.x = p.x; req.y = p.y; req.w = u32(p.w); req.h = u32(p.h);
+        req.x = p.x; req.y = p.y;                                    // the canvas stays CLEMV_W x CLEMV_H
     } else {
         req.flags |= usys::WM_PLACE_AUTO;
     }
@@ -459,8 +477,6 @@ bool open_window(const char* title, const ucfg::State& state) {
     g_canvas = reinterpret_cast<u8*>(uintptr_t(req.canvas));
     g_stride = req.stride;
     g_cw = req.w; g_ch = req.h;
-    g_palette = reinterpret_cast<u32*>(uintptr_t(req.palette));
-    for (u32 i = 0; i < 256; ++i) g_palette[i] = 0xFF000000u;
     wm_title(g_win, ustr(title));
     layout();
     present(0);
@@ -518,9 +534,17 @@ int umain(const Args& args) {
     // the ROM stays: the machine reads it where it is
     if (clemv_init(rom, ram, say, verbose[0] == 'y')) return 1;
 
+    // 640 mode blended: the setting, or --blend-640
+    char blend[8] = "no";
+    g_config.get("blend640", blend, sizeof blend);
+    bool blended = blend[0] == 'y';
+
     char title[usys::kTitleMax] = "Clemens";
     u32 used = 0;
+    bool named = false;
     for (u32 a = 1; a < args.count(); ++a) {
+        if (magnify::is_option(args[a])) continue;             // open_window's
+        if ("--blend-640" == args[a]) { blended = true; continue; }
         char arg[kPath] = {}, path[kPath];
         args[a].copy_to(arg, kPath - 1);
         if (arg[0] == '+') {
@@ -540,7 +564,8 @@ int umain(const Args& args) {
         }
         if (!find(arg, path)) { Line().s("clemens: no such disk: ").s(arg).out(); return 1; }
         if (insert(path, &used)) return 1;
-        if (a == 1) {
+        if (!named) {                                   // the first disk names the window
+            named = true;
             // "Clemens - System" for System.2mg (the file's name, without folder
             // or extension); just "Clemens" with no disk.
             const char* name = path;
@@ -554,8 +579,10 @@ int umain(const Args& args) {
         }
     }
     Line().s("clemens: image at ").x(u32(uintptr_t(__image_start))).out();
+    clemv_blend640(blended ? 1 : 0);
+    if (blended) say("640 mode blended");
 
-    if (!open_window(title, *state)) return 1;
+    if (!open_window(title, *state, args)) return 1;
     if (!open_sound()) { wm_destroy(g_win); return 1; }
 
     usys::AudioRing& h = g_abuf->h;
