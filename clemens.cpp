@@ -79,7 +79,6 @@ constexpr u32 kCatchUpMax = 4;            // display frames run at one wake, at 
 constexpr u32 kRing = 4096;               // samples (mono): over 5 frames
 constexpr u32 kPath = 256;
 constexpr u32 kReportFrames = 600;        // the periodic line: every 10 s
-constexpr u32 kExt = 0x100;               // keys.hpp: the E0 page of a Set-2 code
 constexpr u32 kImageMax = 1u << 20;       // a disk image read whole: 800K and a .2mg's header
 
 struct alignas(16) AudioBuf {
@@ -228,53 +227,53 @@ void run_frame() {
 }
 
 // ---------------------------------------------------------------------------
-//  Keys: Set-2 codes (the E0 page at kExt) to the ADB keyboard's
+//  Keys: by position (USB usages, usys::HID_KEY_*) to the ADB keyboard's
 // ---------------------------------------------------------------------------
 constexpr u8 kNone = 0xFF;
 u8 adb_code(u32 code) {
     switch (code) {
     // letters
-    case 0x1C: return 0x00; case 0x32: return 0x0B; case 0x21: return 0x08; case 0x23: return 0x02;
-    case 0x24: return 0x0E; case 0x2B: return 0x03; case 0x34: return 0x05; case 0x33: return 0x04;
-    case 0x43: return 0x22; case 0x3B: return 0x26; case 0x42: return 0x28; case 0x4B: return 0x25;
-    case 0x3A: return 0x2E; case 0x31: return 0x2D; case 0x44: return 0x1F; case 0x4D: return 0x23;
-    case 0x15: return 0x0C; case 0x2D: return 0x0F; case 0x1B: return 0x01; case 0x2C: return 0x10;
-    case 0x3C: return 0x20; case 0x2A: return 0x09; case 0x1D: return 0x0D; case 0x22: return 0x07;
-    case 0x35: return 0x11; case 0x1A: return 0x06;
+    case usys::HID_KEY_A: return 0x00; case usys::HID_KEY_B: return 0x0B; case usys::HID_KEY_C: return 0x08; case usys::HID_KEY_D: return 0x02;
+    case usys::HID_KEY_E: return 0x0E; case usys::HID_KEY_F: return 0x03; case usys::HID_KEY_G: return 0x05; case usys::HID_KEY_H: return 0x04;
+    case usys::HID_KEY_I: return 0x22; case usys::HID_KEY_J: return 0x26; case usys::HID_KEY_K: return 0x28; case usys::HID_KEY_L: return 0x25;
+    case usys::HID_KEY_M: return 0x2E; case usys::HID_KEY_N: return 0x2D; case usys::HID_KEY_O: return 0x1F; case usys::HID_KEY_P: return 0x23;
+    case usys::HID_KEY_Q: return 0x0C; case usys::HID_KEY_R: return 0x0F; case usys::HID_KEY_S: return 0x01; case usys::HID_KEY_T: return 0x10;
+    case usys::HID_KEY_U: return 0x20; case usys::HID_KEY_V: return 0x09; case usys::HID_KEY_W: return 0x0D; case usys::HID_KEY_X: return 0x07;
+    case usys::HID_KEY_Y: return 0x11; case usys::HID_KEY_Z: return 0x06;
     // digits
-    case 0x16: return 0x12; case 0x1E: return 0x13; case 0x26: return 0x14; case 0x25: return 0x15;
-    case 0x2E: return 0x17; case 0x36: return 0x16; case 0x3D: return 0x1A; case 0x3E: return 0x1C;
-    case 0x46: return 0x19; case 0x45: return 0x1D;
+    case usys::HID_KEY_1: return 0x12; case usys::HID_KEY_2: return 0x13; case usys::HID_KEY_3: return 0x14; case usys::HID_KEY_4: return 0x15;
+    case usys::HID_KEY_5: return 0x17; case usys::HID_KEY_6: return 0x16; case usys::HID_KEY_7: return 0x1A; case usys::HID_KEY_8: return 0x1C;
+    case usys::HID_KEY_9: return 0x19; case usys::HID_KEY_0: return 0x1D;
     // punctuation
-    case 0x0E: return 0x32; case 0x4E: return 0x1B; case 0x55: return 0x18; case 0x54: return 0x21;
-    case 0x5B: return 0x1E; case 0x5D: return 0x2A; case 0x4C: return 0x29; case 0x52: return 0x27;
-    case 0x41: return 0x2B; case 0x49: return 0x2F; case 0x4A: return 0x2C;
+    case usys::HID_KEY_GRAVE: return 0x32; case usys::HID_KEY_MINUS: return 0x1B; case usys::HID_KEY_EQUALS: return 0x18; case usys::HID_KEY_LBRACKET: return 0x21;
+    case usys::HID_KEY_RBRACKET: return 0x1E; case usys::HID_KEY_BACKSLASH: return 0x2A; case usys::HID_KEY_SEMICOLON: return 0x29; case usys::HID_KEY_APOSTROPHE: return 0x27;
+    case usys::HID_KEY_COMMA: return 0x2B; case usys::HID_KEY_PERIOD: return 0x2F; case usys::HID_KEY_SLASH: return 0x2C;
     // the rest of the main block
-    case 0x29: return 0x31;                     // space
-    case 0x0D: return 0x30;                     // tab
-    case 0x5A: return 0x24;                     // return
-    case 0x66: return 0x33;                     // backspace: delete
-    case 0x76: return 0x35;                     // escape
-    case 0x58: return 0x39;                     // caps lock
-    case 0x12: return 0x38; case 0x59: return 0x7B;              // shifts
-    case 0x14: return 0x36; case kExt | 0x14: return 0x7D;       // controls
-    case 0x11: return 0x37;                     // left Alt: Open Apple
-    case kExt | 0x11: case kExt | 0x1F: case kExt | 0x27: return 0x3A;   // right Alt, Windows: Option
+    case usys::HID_KEY_SPACE: return 0x31;                     // space
+    case usys::HID_KEY_TAB: return 0x30;                     // tab
+    case usys::HID_KEY_ENTER: return 0x24;                     // return
+    case usys::HID_KEY_BACKSPACE: return 0x33;                     // backspace: delete
+    case usys::HID_KEY_ESCAPE: return 0x35;                     // escape
+    case usys::HID_KEY_CAPSLOCK: return 0x39;                     // caps lock
+    case usys::HID_KEY_LSHIFT: return 0x38; case usys::HID_KEY_RSHIFT: return 0x7B;              // shifts
+    case usys::HID_KEY_LCTRL: return 0x36; case usys::HID_KEY_RCTRL: return 0x7D;       // controls
+    case usys::HID_KEY_LALT: return 0x37;                     // left Alt: Open Apple
+    case usys::HID_KEY_RALT: case usys::HID_KEY_LGUI: case usys::HID_KEY_RGUI: return 0x3A;   // right Alt, Windows: Option
     // function keys (F12 is RESET)
-    case 0x05: return 0x7A; case 0x06: return 0x78; case 0x04: return 0x63; case 0x0C: return 0x76;
-    case 0x03: return 0x60; case 0x0B: return 0x61; case 0x83: return 0x62; case 0x0A: return 0x64;
-    case 0x01: return 0x65; case 0x09: return 0x6D; case 0x78: return 0x67; case 0x07: return 0x7F;
+    case usys::HID_KEY_F1: return 0x7A; case usys::HID_KEY_F2: return 0x78; case usys::HID_KEY_F3: return 0x63; case usys::HID_KEY_F4: return 0x76;
+    case usys::HID_KEY_F5: return 0x60; case usys::HID_KEY_F6: return 0x61; case usys::HID_KEY_F7: return 0x62; case usys::HID_KEY_F8: return 0x64;
+    case usys::HID_KEY_F9: return 0x65; case usys::HID_KEY_F10: return 0x6D; case usys::HID_KEY_F11: return 0x67; case usys::HID_KEY_F12: return 0x7F;
     // arrows and the block above them
-    case kExt | 0x75: return 0x3E; case kExt | 0x72: return 0x3D;
-    case kExt | 0x6B: return 0x3B; case kExt | 0x74: return 0x3C;
-    case kExt | 0x70: return 0x72; case kExt | 0x6C: return 0x73; case kExt | 0x7D: return 0x74;
-    case kExt | 0x71: return 0x75; case kExt | 0x69: return 0x77; case kExt | 0x7A: return 0x79;
+    case usys::HID_KEY_UP: return 0x3E; case usys::HID_KEY_DOWN: return 0x3D;
+    case usys::HID_KEY_LEFT: return 0x3B; case usys::HID_KEY_RIGHT: return 0x3C;
+    case usys::HID_KEY_INSERT: return 0x72; case usys::HID_KEY_HOME: return 0x73; case usys::HID_KEY_PAGEUP: return 0x74;
+    case usys::HID_KEY_DELETE: return 0x75; case usys::HID_KEY_END: return 0x77; case usys::HID_KEY_PAGEDOWN: return 0x79;
     // the keypad
-    case 0x70: return 0x52; case 0x69: return 0x53; case 0x72: return 0x54; case 0x7A: return 0x55;
-    case 0x6B: return 0x56; case 0x73: return 0x57; case 0x74: return 0x58; case 0x6C: return 0x59;
-    case 0x75: return 0x5B; case 0x7D: return 0x5C; case 0x71: return 0x41; case 0x79: return 0x45;
-    case 0x7B: return 0x4E; case 0x7C: return 0x43; case kExt | 0x4A: return 0x4B;
-    case kExt | 0x5A: return 0x4C; case 0x77: return 0x47;
+    case usys::HID_KEY_KP_0: return 0x52; case usys::HID_KEY_KP_1: return 0x53; case usys::HID_KEY_KP_2: return 0x54; case usys::HID_KEY_KP_3: return 0x55;
+    case usys::HID_KEY_KP_4: return 0x56; case usys::HID_KEY_KP_5: return 0x57; case usys::HID_KEY_KP_6: return 0x58; case usys::HID_KEY_KP_7: return 0x59;
+    case usys::HID_KEY_KP_8: return 0x5B; case usys::HID_KEY_KP_9: return 0x5C; case usys::HID_KEY_KP_PERIOD: return 0x41; case usys::HID_KEY_KP_PLUS: return 0x45;
+    case usys::HID_KEY_KP_MINUS: return 0x4E; case usys::HID_KEY_KP_MULTIPLY: return 0x43; case usys::HID_KEY_KP_DIVIDE: return 0x4B;
+    case usys::HID_KEY_KP_ENTER: return 0x4C; case usys::HID_KEY_NUMLOCK: return 0x47;
     }
     return kNone;
 }
@@ -288,7 +287,7 @@ void key(const usys::WmEvent& e) {
         if (down && !(e.y & KEY_REPEAT)) { g_paused = !g_paused; say(g_paused ? "paused" : "running"); }
         return;
     }
-    const u8 adb = adb_code(e.a & 0x1FFu);
+    const u8 adb = adb_code(usys::key_usage(e.a));
     if (adb == kNone) return;
     if (down && (e.y & KEY_REPEAT)) return;  // the IIgs repeats keys itself
     if (down == g_down[adb]) return;
