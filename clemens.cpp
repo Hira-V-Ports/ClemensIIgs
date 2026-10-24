@@ -401,19 +401,42 @@ u8* load_rom(const char* const* names, u32 size, const char* what) {
     return found;
 }
 
+// A file, not a folder: what a disk image can be.
+bool is_file(const char* path) {
+    usys::Stat st{};
+    return stat(ustr(path), &st) == 0 && !(st.attr & usys::ATTR_DIR);
+}
+
 // What `arg` names: a path as given, or a bare name (NAME, or NAME with an
 // image's extension) in each `disks` folder in turn. Its path into `path`.
+//
+// A path to a FOLDER is taken by its last name, as a bare one: Navigator's shell
+// hands a program a word that names something in its current folder as the
+// absolute path, so "Clemens system" typed in /sd arrived as /sd/system -- the
+// system services' folder -- and was read as a disk. A folder is never a disk.
 bool find(const char* arg, char* path) {
-    if (has_slash(arg)) { cat(path, kPath, arg); return exists(path); }
+    char base[kPath];
+    if (has_slash(arg)) {
+        if (is_file(arg) || !exists(arg)) { cat(path, kPath, arg); return is_file(path); }
+        u32 end = u::strlen(arg);
+        while (end && arg[end - 1] == '/') --end;              // "/sd/system/" too
+        u32 start = end;
+        while (start && arg[start - 1] != '/') --start;
+        u32 n = 0;
+        for (u32 k = start; k < end && n + 1 < kPath; ++k) base[n++] = arg[k];
+        base[n] = 0;
+        if (!n) return false;
+        arg = base;
+    }
     bool found = false;
     each_folder("disks", "/sd/iigs/", "/net/iigs/", [&](const char* dir) {
         if (found) return;
         for (const char* ext : { "", ".2mg", ".po", ".woz", ".dsk", ".do", ".2MG", ".PO", ".WOZ", ".DSK" }) {
             join(path, kPath, dir, arg, ext);
-            if (exists(path)) { found = true; return; }
+            if (is_file(path)) { found = true; return; }
         }
     });
-    if (!found) { cat(path, kPath, arg); found = exists(path); }
+    if (!found) { cat(path, kPath, arg); found = is_file(path); }
     return found;
 }
 
