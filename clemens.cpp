@@ -27,9 +27,9 @@
 //
 // THE SETTINGS, /sd/config/Clemens/app.cfg over app.base.cfg (ucfg):
 //
-//   roms = /sd/roms/iigs/        where the ROMs are; one line a folder, in order
-//   disks = /sd/iigs/            where a bare disk name is looked for; likewise
-//   ram = 4096                   the IIgs's memory in KiB (1024-8192, in 64s)
+//   roms = /sd/data/roms/iigs/     where the ROMs are; one line a folder, in order
+//   disks = /sd/data/assets/iigs/  where a bare disk name is looked for; likewise
+//   ram = 4096                     the IIgs's memory in KiB (1024-8192, in 64s)
 //
 // THE CLOCK. The IIgs makes 59.92 frames a second; here one a display frame
 // (60.000: 0.13% fast). Its sound, 801 samples a frame at 48 kHz, goes out
@@ -395,8 +395,8 @@ u8* load_rom(const char* const* names, u32 size, const char* what) {
             else free(d);
         }
     };
-    each_folder("roms", "/sd/roms/iigs/", "/net/roms/iigs/", look);
-    if (!found) { look("/sd/roms/apple2/"); look("/net/roms/apple2/"); }
+    each_folder("roms", "/net/data/roms/iigs/", "/sd/data/roms/iigs/", look);
+    if (!found) { look("/net/data/roms/apple2/"); look("/sd/data/roms/apple2/"); }
     if (!found) Line().s("clemens: no ").s(what).s(" ROM (").s(names[0]).s(", ").d(size).s(" bytes) in the settings' roms folders").out();
     return found;
 }
@@ -429,7 +429,7 @@ bool find(const char* arg, char* path) {
         arg = base;
     }
     bool found = false;
-    each_folder("disks", "/sd/iigs/", "/net/iigs/", [&](const char* dir) {
+    each_folder("disks", "/net/data/assets/iigs/", "/sd/data/assets/iigs/", [&](const char* dir) {
         if (found) return;
         for (const char* ext : { "", ".2mg", ".po", ".woz", ".dsk", ".do", ".2MG", ".PO", ".WOZ", ".DSK" }) {
             join(path, kPath, dir, arg, ext);
@@ -473,7 +473,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     usys::WmGeometry geo{};
     const bool have_geo = wm_geometry(-1, &geo) == 0;
     // 1x (640 x 400 is already the IIgs's picture, lines doubled) unless
-    // --1x or --2x, cut to what the screen holds (user/magnify.hpp); bigger
+    // --1x or --2x, cut to what the screen holds (apps/common/magnify.hpp); bigger
     // is no use (3x is 1920 x 1200). The canvas's rows are shown 2 * g_mag times.
     constexpr u32 kRows = CLEMV_SHOWN_H / CLEMV_H;
     g_mag = magnify::choose(args, CLEMV_W, CLEMV_SHOWN_H, 1, have_geo ? &geo : nullptr);
