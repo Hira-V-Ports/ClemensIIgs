@@ -24,15 +24,23 @@ its cards (the Mockingboard).
 | `clemens.cpp` | the frontend: window, sound, keys, files, settings |
 | `host/gshost.c` | the same machine built for the host: the reference every change is held to |
 
+## Status
+
+Built for both machines (`DYN_APPS` in `software/Makefile`).
+- **The Tang** (A25, RV32): held to upstream by `host/gshost.c` (below); no
+  `emu/tests/` suite yet, and its speed on the board is not measured.
+- **The Blackhole** (X280, RV64): checked by hand on 2026-10-23, booting
+  `/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log).
+
 Built with `uint32_t` as `unsigned int` (`-U__UINT32_TYPE__ ...`, the
-Makefile): newlib's riscv32 one is `unsigned long`, the same 32 bits, but
+Makefile, for both machines): newlib's riscv32 one is `unsigned long`, the same 32 bits, but
 Clemens's prototypes and definitions then disagree. `compat.c` is built
 without it (it is newlib's own).
 
 ## The ROMs and disks
 
-None are in the repo (`.gitignore`). In a `roms` folder (`/sd/roms/iigs/`,
-`/net/roms/iigs/`):
+None are in the repo (`.gitignore`). In a `roms` folder
+(`/net/data/roms/iigs/`, `/sd/data/roms/iigs/`):
 
 - `gs_rom_3.rom`, 256 KiB: banks $FC-$FF in order -- the FC-FD chip's 128K
   then the FE-FF chip's: `cat "Apple IIgs FC-FD ROM3 - 341-0737 - 27C1001.bin"
@@ -42,11 +50,15 @@ None are in the repo (`.gitignore`). In a `roms` folder (`/sd/roms/iigs/`,
 - `Apple2e_Enhanced_Video.rom`, 4 KiB: the character set (the enhanced //e's,
   which is the IIgs's); also looked for in `/sd/roms/apple2/`.
 
-Disks in a `disks` folder (`/sd/iigs/`, `/net/iigs/`): `.2mg`, `.po`, `.woz`
+Disks in a `disks` folder (`/net/data/assets/iigs/`,
+`/sd/data/assets/iigs/`): `.2mg`, `.po`, `.woz`
 (over 140K: a 3.5" disk; 140K: a 5.25"), `.dsk`, `.do`. `Clemens system`
 boots `system.2mg` (GS/OS 6.0.2's System disk: to the Finder in about 150
 emulated seconds, as a real floppy does). `Clemens dos33 +RUN HELLO|` types
-the text 25 s in (`|` a RETURN). Read-only for now: nothing is written back.
+the text 25 s in (`|` a RETURN). Read-only for now: nothing is written back. A path to a folder
+is taken by its last name as a bare disk name, so `Clemens system` typed in
+Navigator in `/sd` (which the shell hands over as `/sd/system`, the system
+services' folder) still finds `system.2mg` (`76f09d8`, 2026-10-23).
 
 ## Changes to the core
 
@@ -105,4 +117,4 @@ this port's core; without, upstream's -- the reference.
 - The keypad as joystick 0 (`clemv_paddle` exists); the second pointer (the
   host's arrow shows over the IIgs's).
 - An `emu/tests/` suite (the equivalence runs live outside the repo so far).
-- Speed on the board.
+- Speed on the Tang board.
