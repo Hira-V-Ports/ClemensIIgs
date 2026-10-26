@@ -26,10 +26,11 @@ its cards (the Mockingboard).
 
 ## Status
 
-Built for both machines (`DYN_APPS` in `software/Makefile`).
+Built for both machines (`DYN_APPS` in `software/Makefile`), and tested working
+on both (2026-10-26).
 - **The Tang** (A25, RV32): held to upstream by `host/gshost.c` (below); no
-  `emu/tests/` suite yet, and its speed on the board is not measured.
-- **The Blackhole** (X280, RV64): checked by hand on 2026-10-23, booting
+  `emu/tests/` suite yet. It works on the board; its speed there is not measured.
+- **The Blackhole** (X280, RV64): first checked by hand on 2026-10-23, booting
   `/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log).
 
 Built with `uint32_t` as `unsigned int` (`-U__UINT32_TYPE__ ...`, the
@@ -48,7 +49,8 @@ None are in the repo (`.gitignore`). In a `roms` folder
   "(new)" dumps are already FE-then-FF; the reset vector at the end is $FA62).
   Clemens supports ROM 3 only.
 - `Apple2e_Enhanced_Video.rom`, 4 KiB: the character set (the enhanced //e's,
-  which is the IIgs's); also looked for in `/sd/roms/apple2/`.
+  which is the IIgs's); also looked for in
+  `/net/data/roms/apple2/` and `/sd/data/roms/apple2/`.
 
 Disks in a `disks` folder (`/net/data/assets/iigs/`,
 `/sd/data/assets/iigs/`): `.2mg`, `.po`, `.woz`
