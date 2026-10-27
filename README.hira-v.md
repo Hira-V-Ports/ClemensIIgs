@@ -18,7 +18,7 @@ its cards (the Mockingboard).
 |---|---|
 | `clemens/` | the core, as upstream, with the changes below |
 | `hirav/glue.c` | the machine around it: init, the frame loop, disks, sound out, keys, mouse, paddles, typing |
-| `hirav/picture.c` | the picture on the GPU's surfaces: a WM_INDEXED4 canvas (a palette a row), magnified 1 x 2, and a 1-bit text layer |
+| `hirav/picture.c` | the picture: a WM_INDEXED4 canvas (a palette a row), text and all, 640 x 200 shown as 640 x 400 |
 | `hirav/compat.c`, `hirav/sys.cpp` | the C library the core calls (newlib's headers, nothing linked) |
 | `hirav/clemv_api.h` | the machine as the frontend sees it (plain C) |
 | `clemens.cpp` | the frontend: window, sound, keys, files, settings |
@@ -37,6 +37,19 @@ Built with `uint32_t` as `unsigned int` (`-U__UINT32_TYPE__ ...`, the
 Makefile, for both machines): newlib's riscv32 one is `unsigned long`, the same 32 bits, but
 Clemens's prototypes and definitions then disagree. `compat.c` is built
 without it (it is newlib's own).
+
+## The window
+
+The picture is 640 × 400: a canvas view of 640 × 200, a palette a row (`WM_INDEXED4`), text and
+all -- Super Hi-Res 640 mode is its native width; 320 mode and the Apple II modes are drawn into
+it doubled across. The window manager draws it at the window's size, box-filtered
+(`software/apps/common/picture.hpp`): drag the frame to any size and the picture fits inside,
+centred, its proportions kept; let go and the window shrinks round it. Ctrl+F11 / Ctrl+F12 (Ctrl
+alone) step to the next whole size; never below ¼ or above 4×. It opens at the size it last had
+(`state.cfg`), or `--size=WxH`, `--size=I:O`, `--size=auto` (the biggest whole size that fits,
+2× at most). Control-Reset is Ctrl+Shift+F12 (the IIgs ignores the Shift); Ctrl+Alt+F12 restarts.
+Text used to be a 1-bit window text layer, which could not be scaled; it is drawn into the canvas
+now (`hirav/picture.c`), each text line 8 rows with the IIgs's 16 colours for their palette.
 
 ## The ROMs and disks
 
@@ -114,8 +127,9 @@ this port's core; without, upstream's -- the reference.
 
 - Writing disks back; SmartPort hard disks (`clemens_assign_smartport_disk`
   and Clemens's `clem_prodos_disk.cpp`, C++, not ported).
-- A small window for the 480 x 272 LCD (the 640 x 400 picture is cropped);
-  the text layer cannot be scaled.
+- Super Hi-Res 320 mode, and the Apple II modes, are drawn doubled into the 640-wide texture
+  (a frame may mix 320 and 640 lines, per line's SCB); a 320-wide texture while no line is in
+  640 mode would halve that work.
 - The keypad as joystick 0 (`clemv_paddle` exists); the second pointer (the
   host's arrow shows over the IIgs's).
 - An `emu/tests/` suite (the equivalence runs live outside the repo so far).

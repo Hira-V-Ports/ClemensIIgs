@@ -1,5 +1,5 @@
 // picture.c -- the IIgs's screen on Hira-V's GPU (Model C2): the pictures,
-// as 4-bit palette indices on an INDEXED4 canvas, and text, on a 1-bit text layer
+// as 4-bit palette indices on an INDEXED4 canvas, text and all
 // (Hira-V; not part of Clemens). Clemens's own host draws with shaders; its
 // render.c does hi-res and double hi-res (into indices, as here).
 //
@@ -32,13 +32,14 @@
 // drew it (the frontend's three, each a frame or two behind): a static screen
 // costs a signature a row.
 //
-// THE TEXT LAYER is 24 lines of 560 x 16, one bit a pixel, over the canvas:
-// each line its own palette, [0] background and [1] ink -- the IIgs's text
-// colours, or both transparent where the picture shows (graphics; the top 20
-// lines of a mixed mode). A line's bits are rewritten only when its characters,
-// its column mode or the flashing changed: text costs nothing while it stands.
-// The glyphs are the //e's video ROM (the IIgs's character set), 7 x 8, each
-// row twice, 40 columns each dot twice.
+// TEXT is drawn into the canvas like the rest, so it scales with the picture
+// (the window manager draws the canvas at any size): a text line is 8 canvas
+// rows, each with the IIgs's 16 colours for its palette -- the text colours
+// and the border are then simply theirs -- and its own border band. A line is
+// drawn again in a buffer only when its characters, its column mode, the
+// flashing or the colours changed since that buffer last had it: text costs
+// nothing while it stands. The glyphs are the //e's video ROM (the IIgs's
+// character set), 7 x 8, 40 columns each dot twice.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,16 +79,13 @@ static const uint32_t kHires[8] = {
 
 enum { MODE_NONE, MODE_SHR, MODE_TEXT, MODE_LORES, MODE_DLORES, MODE_HIRES, MODE_DHIRES };
 
-// The text layer (the frontend's: wm_text), and the character ROM.
-static uint8_t *	s_bits;
-static uint32_t		s_stride, s_line_bytes;
-static uint32_t *	s_pals;
+// The character ROM.
 static const uint8_t *s_charrom;
 
 // What each buffer's rows show, and what each text line shows.
 static uint32_t		s_row_sig[BUFFERS][200];
 static uint32_t		s_frame_sig[BUFFERS];		// the mode, page and border it was drawn with
-static uint32_t		s_text_sig[24];
+static uint32_t		s_text_sig[BUFFERS][24];		// what each buffer's text lines show (0: not text)
 
 // Super Hi-Res, exactly: a copy of what the screen (and the SCBs, and the
 // palette RAM) held when last looked at, the frame each row last changed, and
@@ -133,17 +131,8 @@ sig_of(const uint8_t *p, unsigned n, uint32_t h)
 }
 
 void
-clemv_picture_setup(
-		uint8_t *text_bits,
-		uint32_t text_stride,
-		uint32_t text_line_bytes,
-		uint32_t *text_pals,
-		const uint8_t *charrom)
+clemv_picture_setup(const uint8_t *charrom)
 {
-	s_bits = text_bits;
-	s_stride = text_stride;
-	s_line_bytes = text_line_bytes;
-	s_pals = text_pals;
 	s_charrom = charrom;
 	for (unsigned b = 0; b < 256; b++) {
 		const unsigned hi = b >> 4, lo = b & 15;
@@ -317,39 +306,40 @@ text_char(const uint8_t *main, const uint8_t *aux, unsigned offset, unsigned x, 
 	return main[offset + x];
 }
 
-// Text line r into the text layer: 560 dots, each glyph row twice.
+// Text line r into canvas rows A2_Y + 8r .. +7: each row the IIgs's 16
+// colours, its border band, and 560 dots of ink fg on background bg.
 static void
-text_line(const uint8_t *main, const uint8_t *aux, unsigned offset, unsigned r, int col80,
-		int altset, int flash)
+text_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *main, const uint8_t *aux,
+		unsigned offset, unsigned r, int col80, int altset, int flash, unsigned fg, unsigned bg,
+		unsigned border_c)
 {
-	uint32_t row_bits[8][18];
-	memset(row_bits, 0, sizeof(row_bits));
-	const unsigned cols = col80 ? 80 : 40, w = col80 ? 7 : 14;
-	for (unsigned x = 0; x < cols; x++) {
-		unsigned c = text_char(main, aux, offset, x, col80);
-		// mii's (and the //e's) flashing: the primary set's $40-$7F
-		// alternate between inverse and normal
-		if (!altset && c >= 0x40 && c <= 0x7f)
-			c = flash ? c - 0x40 : c + 0x40;
-		const uint8_t *glyph = s_charrom + (c << 3);
-		const unsigned at = x * w;
-		for (unsigned g = 0; g < 8; g++) {
+	const unsigned cols = col80 ? 80 : 40;
+	const uint8_t band = (uint8_t)(border_c * 0x11);
+	for (unsigned g = 0; g < 8; g++) {
+		uint8_t *row = canvas + (A2_Y + 8 * r + g) * stride;
+		memcpy(row, kGr16, PAL_BYTES);
+		uint8_t *px = row + PAL_BYTES + xoff / 2;
+		memset(px, band, A2_X / 2);
+		memset(px + (A2_X + 560) / 2, band, (CANVAS_W - A2_X - 560) / 2);
+		uint8_t *o = s_line;
+		for (unsigned x = 0; x < cols; x++) {
+			unsigned c = text_char(main, aux, offset, x, col80);
+			// mii's (and the //e's) flashing: the primary set's $40-$7F
+			// alternate between inverse and normal
+			if (!altset && c >= 0x40 && c <= 0x7f)
+				c = flash ? c - 0x40 : c + 0x40;
 			// the ROM's 0 bits are the ink, bit 0 the leftmost dot
-			const uint8_t ink = (uint8_t)(~glyph[g] & 0x7f);
+			const uint8_t ink = (uint8_t)(~s_charrom[(c << 3) + g] & 0x7f);
 			for (unsigned d = 0; d < 7; d++) {
-				if (!(ink & (1u << d)))
-					continue;
-				const unsigned px = at + (col80 ? d : 2 * d);
-				row_bits[g][px >> 5] |= 1u << (px & 31);
+				const uint8_t v = (uint8_t)((ink >> d) & 1 ? fg : bg);
+				*o++ = v;
 				if (!col80)
-					row_bits[g][(px + 1) >> 5] |= 1u << ((px + 1) & 31);
+					*o++ = v;
 			}
 		}
-	}
-	uint8_t *line = s_bits + r * s_line_bytes;
-	for (unsigned g = 0; g < 8; g++) {
-		memcpy(line + (2 * g) * s_stride, row_bits[g], sizeof(row_bits[g]));
-		memcpy(line + (2 * g + 1) * s_stride, row_bits[g], sizeof(row_bits[g]));
+		uint8_t *q = px + A2_X / 2;
+		for (unsigned x = 0; x < 560; x += 2)
+			*q++ = (uint8_t)(s_line[x] | (s_line[x + 1] << 4));
 	}
 }
 
@@ -434,6 +424,7 @@ clemv_picture(
 		memset(s_shr_drawn[buffer], 0, sizeof(s_shr_drawn[buffer]));
 		if (mode != MODE_SHR)
 			border(canvas, stride, xoff);
+		memset(s_text_sig[buffer], 0xff, sizeof(s_text_sig[buffer]));	// text lines drawn again too
 	}
 
 	if (mode == MODE_SHR) {
@@ -494,7 +485,8 @@ clemv_picture(
 		}
 	}
 
-	// The text layer: the lines text shows on, the others transparent
+	// Text: the lines it shows on (graphics, or the top 20 lines of a mixed
+	// mode, elsewhere -- drawn above, over a mode change's fresh rows)
 	const int col80 = (flags & CLEM_VGC_80COLUMN_TEXT) != 0;
 	const int altset = (flags & CLEM_VGC_ALTCHARSET) != 0;
 	const int flash = (vgc->vbl_counter >> 4) & 1;
@@ -504,29 +496,24 @@ clemv_picture(
 	clemens_get_text_video(&text, mmio);
 	for (unsigned r = 0; r < 24; r++) {
 		if (r < first_text || !text.scanlines) {
-			if (s_text_sig[r] != 0) {
-				s_text_sig[r] = 0;
-				s_pals[r * 8 + 0] = 0;
-				s_pals[r * 8 + 1] = 0;
-			}
+			s_text_sig[buffer][r] = 0;
 			continue;
 		}
 		// what the line shows: its characters, the column mode, the
 		// character set, the flash, the colours (never 0: 0 is "hidden")
 		const unsigned off = text.scanlines[r].offset;
-		const uint8_t how[5] = { (uint8_t)col80, (uint8_t)altset, (uint8_t)flash,
-				(uint8_t)(vgc->text_fg_color & 15), (uint8_t)(vgc->text_bg_color & 15) };
+		const uint8_t how[6] = { (uint8_t)col80, (uint8_t)altset, (uint8_t)flash,
+				(uint8_t)(vgc->text_fg_color & 15), (uint8_t)(vgc->text_bg_color & 15), (uint8_t)border_c };
 		uint32_t sig = sig_of(how, sizeof(how), 2166136261u);
 		sig = sig_of(e0 + off, 40, sig);
 		if (col80)
 			sig = sig_of(e1 + off, 40, sig);
 		sig |= 1;
-		if (sig == s_text_sig[r])
+		if (sig == s_text_sig[buffer][r])
 			continue;
-		s_text_sig[r] = sig;
-		text_line(e0, e1, off, r, col80, altset, flash);
-		s_pals[r * 8 + 0] = kGr16[vgc->text_bg_color & 15];
-		s_pals[r * 8 + 1] = kGr16[vgc->text_fg_color & 15];
+		s_text_sig[buffer][r] = sig;
+		text_row(canvas, stride, xoff, e0, e1, off, r, col80, altset, flash,
+				vgc->text_fg_color & 15, vgc->text_bg_color & 15, border_c);
 	}
 	return changed;
 }

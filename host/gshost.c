@@ -8,7 +8,7 @@
 //
 // ROM: ROM 3, 256 KiB (banks $FC-$FF). OUT.txt (default "gshost"): each
 // frame's state and sound hashes, and its CPU steps; OUT.ppm the last
-// picture, the canvas and the text layer over it (GSHOST_CHARROM: the //e's
+// picture, the canvas, text and all (GSHOST_CHARROM: the //e's
 // video ROM; GSHOST_SNAP=N: OUT-FRAME.ppm every N frames).
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,27 +34,10 @@ void srand(unsigned seed) { s_rand = seed; }
 
 static void say(const char * s) { fprintf(stderr, "%s\n", s); }
 
-// The window's surfaces, here in memory: the canvas (three buffers, drawn in
-// turn as the app's are; each row its palette, then its 4-bit pixels), the
-// text layer.
-#define TEXT_STRIDE 96
+// The window's canvas, here in memory: three buffers, drawn in turn as the
+// app's are; each row its palette, then its 4-bit pixels (text and all).
 static uint8_t s_canvases[3][CLEMV_STRIDE * CLEMV_H];
 static uint8_t * s_canvas = s_canvases[0];		// the one last drawn
-static uint8_t s_text[CLEMV_TEXT_LINES * TEXT_STRIDE * CLEMV_TEXT_H];
-static uint32_t s_pals[CLEMV_TEXT_LINES * 8];
-
-static uint32_t blend(uint32_t under, uint32_t over)
-{
-	const uint32_t a = over >> 24;
-	if (a == 255) return over;
-	if (a == 0) return under;
-	uint32_t out = 0xff000000u;
-	for (int s = 0; s < 24; s += 8) {
-		const uint32_t u = (under >> s) & 255, o = (over >> s) & 255;
-		out |= ((o * a + u * (255 - a)) / 255) << s;
-	}
-	return out;
-}
 
 static void write_ppm(const char * path)
 {
@@ -70,13 +53,6 @@ static void write_ppm(const char * path)
 			const unsigned v = (row[CLEMV_ROW_PALETTE + x / 2] >> ((x & 1) * 4)) & 15;
 			uint32_t c;
 			memcpy(&c, row + v * 4, 4);
-			const int tx = x - CLEMV_TEXT_X, ty = y - CLEMV_TEXT_Y;
-			if (tx >= 0 && tx < CLEMV_TEXT_W && ty >= 0 && ty < CLEMV_TEXT_LINES * CLEMV_TEXT_H) {
-				const int line = ty / CLEMV_TEXT_H, row = ty % CLEMV_TEXT_H;
-				const uint32_t * words = (const uint32_t *)(s_text + (line * CLEMV_TEXT_H + row) * TEXT_STRIDE);
-				const int bit = (words[tx >> 5] >> (tx & 31)) & 1;
-				c = blend(c, s_pals[line * 8 + bit]);
-			}
 			const uint8_t rgb[3] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16) };
 			fwrite(rgb, 1, 3, f);
 		}
@@ -115,7 +91,7 @@ int main(int argc, char ** argv)
 		if (!c || fread(charrom, 1, sizeof charrom, c) != sizeof charrom) { fprintf(stderr, "gshost: no character ROM\n"); return 1; }
 		fclose(c);
 	}
-	clemv_picture_setup(s_text, TEXT_STRIDE, TEXT_STRIDE * CLEMV_TEXT_H, s_pals, charrom);
+	clemv_picture_setup(charrom);
 	// GSHOST_BLEND: 640 mode's pairs blended (Clemens.app's --blend-640)
 	if (getenv("GSHOST_BLEND")) clemv_blend640(1);
 	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
@@ -171,14 +147,11 @@ int main(int argc, char ** argv)
 		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
 		s_canvas = s_canvases[i % 3];
 		clemv_draw(s_canvas, CLEMV_STRIDE, 0, (unsigned)i);
-		// GSHOST_PICHASH: a column more, the picture's hash (canvas, palette, text)
+		// GSHOST_PICHASH: a column more, the picture's hash (canvas: palettes, pixels, text)
 		if (txt && pichash) {
 			uint32_t h = 2166136261u;
 			const uint32_t * w = (const uint32_t *)s_canvas;
 			for (unsigned k = 0; k < sizeof s_canvases[0] / 4; k++) h = (h ^ w[k]) * 16777619u;
-			w = (const uint32_t *)s_text;
-			for (unsigned k = 0; k < sizeof s_text / 4; k++) h = (h ^ w[k]) * 16777619u;
-			for (unsigned k = 0; k < sizeof s_pals / 4; k++) h = (h ^ s_pals[k]) * 16777619u;
 			fprintf(txt, "pic %d %08x\n", i, h);
 		}
 		if (snap && i % snap == snap - 1) {

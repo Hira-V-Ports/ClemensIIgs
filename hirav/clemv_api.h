@@ -46,10 +46,9 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 //   the left one low; CLEMV_STRIDE bytes a row at least), each row shown
 //   CLEMV_SHOWN_H / CLEMV_H times (a render size 1 x 2 times the texture): the picture is CLEMV_W x
 //   CLEMV_SHOWN_H;
-//   the text layer, CLEMV_TEXT_LINES lines of CLEMV_TEXT_W x CLEMV_TEXT_H at
-//   (CLEMV_TEXT_X, CLEMV_TEXT_Y) on the picture, one bit a pixel, each line's palette
-//   [0] background, [1] ink (wm_text's layout: the window manager's memory).
-// clemv_picture_setup once, with the text layer and the //e's video ROM
+//   text and all: the Apple II modes' 560 x 192 (text too) at (CLEMV_TEXT_X,
+//   CLEMV_TEXT_Y) on the picture, in a border.
+// clemv_picture_setup once, with the //e's video ROM
 // (4 KiB, the character set); clemv_draw after each frame, into the canvas
 // buffer `buffer` (0-2: what it last showed is remembered, a row redrawn only
 // if it changed), the picture `xoff` pixels into each row (a multiple of 4;
@@ -61,11 +60,7 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 #define CLEMV_STRIDE (CLEMV_ROW_PALETTE + CLEMV_W / 2)
 #define CLEMV_TEXT_X 40
 #define CLEMV_TEXT_Y 8
-#define CLEMV_TEXT_W 560
-#define CLEMV_TEXT_H 16
-#define CLEMV_TEXT_LINES 24
-void clemv_picture_setup(uint8_t * text_bits, uint32_t text_stride, uint32_t text_line_bytes,
-                         uint32_t * text_pals, const uint8_t * charrom);
+void clemv_picture_setup(const uint8_t * charrom);
 int clemv_draw(uint8_t * canvas, uint32_t stride, unsigned xoff, unsigned buffer);
 // 640 mode blended (nonzero) or exact: each pair of pixels the average of its
 // two colours, as the IIgs's monitor blurred them, or each pixel its own.
