@@ -306,13 +306,10 @@ void pointer(const usys::WmEvent& e) {
     clemv_mouse(e.x / i32(g_mag) - g_ox, e.y / i32(g_mag) - g_oy * kRows, int(e.a & 1u));
 }
 
+// A resize: the picture drawn at the largest whole scale that fits the window (magnify.hpp);
+// the canvas -- the machine's picture, its size -- is untouched.
 void resized(const usys::WmEvent& e) {
-    g_canvas = reinterpret_cast<u8*>(uintptr_t(e.a));
-    g_canvas_id = e.a;
-    g_stride = e.b & ~usys::WM_RESIZE_DONE;
-    g_cw = u32(e.x); g_ch = u32(e.y);
-    layout();
-    g_queued = 0; g_shown = -1;
+    g_mag = magnify::fit(g_win, CLEMV_W, CLEMV_H, e.x, e.y, u32(CLEMV_SHOWN_H / CLEMV_H));
 }
 
 u32  g_due = 0;
@@ -480,7 +477,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     if (g_mag > 2) g_mag = 2;
     req.w = CLEMV_W; req.h = CLEMV_H;
     req.bg = 0xFF000000u;
-    req.flags = usys::WM_INDEXED4 | usys::WM_FRAME_EVENTS | magnify::flag(g_mag, g_mag * kRows);
+    req.flags = usys::WM_INDEXED4 | usys::WM_FRAME_EVENTS;
     req.buffers = kBuffers;
     if (have_geo) {
         ui::fit::Place p{-1, -1, i32(CLEMV_W * g_mag), i32(CLEMV_SHOWN_H * g_mag)};   // the window: magnified
@@ -494,6 +491,7 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     } else {
         req.flags |= usys::WM_PLACE_AUTO;
     }
+    magnify::apply(req, g_mag, g_mag * kRows);
     g_win = wm_create(&req);
     if (g_win < 0) { Line().s("clemens: no window: ").d(g_win).out(); return false; }
     g_canvas = reinterpret_cast<u8*>(uintptr_t(req.canvas));

@@ -44,7 +44,7 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 //   the canvas, CLEMV_W x CLEMV_H 4-bit palette indices (WM_INDEXED4: each
 //   row its 16 colours, CLEMV_ROW_PALETTE bytes, then its pixels, two a byte,
 //   the left one low; CLEMV_STRIDE bytes a row at least), each row shown
-//   CLEMV_SHOWN_H / CLEMV_H times (WM_MAGNIFY 1 x 2): the picture is CLEMV_W x
+//   CLEMV_SHOWN_H / CLEMV_H times (a render size 1 x 2 times the texture): the picture is CLEMV_W x
 //   CLEMV_SHOWN_H;
 //   the text layer, CLEMV_TEXT_LINES lines of CLEMV_TEXT_W x CLEMV_TEXT_H at
 //   (CLEMV_TEXT_X, CLEMV_TEXT_Y) on the picture, one bit a pixel, each line's palette
