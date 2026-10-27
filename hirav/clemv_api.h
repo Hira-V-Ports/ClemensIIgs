@@ -50,9 +50,10 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 //   CLEMV_TEXT_Y) on the picture, in a border.
 // clemv_picture_setup once, with the //e's video ROM
 // (4 KiB, the character set); clemv_draw after each frame, into the canvas
-// buffer `buffer` (0-2: what it last showed is remembered, a row redrawn only
+// buffer `buffer` (0..CLEMV_BUFFERS - 1: what it last showed is remembered, a row redrawn only
 // if it changed), the picture `xoff` pixels into each row (a multiple of 4;
 // the row's palette is always at its start) -- nonzero if the palettes changed.
+#define CLEMV_BUFFERS 4			// the window's: on screen, taken, waiting, one drawn
 #define CLEMV_W 640
 #define CLEMV_H 200
 #define CLEMV_SHOWN_H 400

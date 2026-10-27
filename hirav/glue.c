@@ -406,5 +406,5 @@ clemv_draw(
 		unsigned xoff,
 		unsigned buffer)
 {
-	return clemv_picture(s_machine, s_mmio, canvas, stride, xoff, buffer % 3);
+	return clemv_picture(s_machine, s_mmio, canvas, stride, xoff, buffer % CLEMV_BUFFERS);
 }

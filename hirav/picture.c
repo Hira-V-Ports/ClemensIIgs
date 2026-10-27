@@ -53,7 +53,7 @@
 #define PAL_BYTES	64		// a row's palette, its first bytes (WM_INDEXED4)
 #define A2_X		40		// the Apple II modes' picture in the canvas
 #define A2_Y		4
-#define BUFFERS		3
+#define BUFFERS		CLEMV_BUFFERS
 #define BORDER_IX	1
 
 // The IIgs's 16 colours (Clemens's host, clem_display.cpp kGr16Colors), and

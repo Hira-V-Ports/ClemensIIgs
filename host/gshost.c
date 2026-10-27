@@ -36,7 +36,7 @@ static void say(const char * s) { fprintf(stderr, "%s\n", s); }
 
 // The window's canvas, here in memory: three buffers, drawn in turn as the
 // app's are; each row its palette, then its 4-bit pixels (text and all).
-static uint8_t s_canvases[3][CLEMV_STRIDE * CLEMV_H];
+static uint8_t s_canvases[CLEMV_BUFFERS][CLEMV_STRIDE * CLEMV_H];
 static uint8_t * s_canvas = s_canvases[0];		// the one last drawn
 
 static void write_ppm(const char * path)
@@ -145,7 +145,7 @@ int main(int argc, char ** argv)
 		clemv_frame();
 		// GSHOST_NOHASH: no per-frame hashes (for profiling the machine alone)
 		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
-		s_canvas = s_canvases[i % 3];
+		s_canvas = s_canvases[i % CLEMV_BUFFERS];
 		clemv_draw(s_canvas, CLEMV_STRIDE, 0, (unsigned)i);
 		// GSHOST_PICHASH: a column more, the picture's hash (canvas: palettes, pixels, text)
 		if (txt && pichash) {
