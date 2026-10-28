@@ -45,12 +45,20 @@
 // as wide as the screen holds). Super Hi-Res's 640 mode is the native width;
 // 320 mode and the Apple II modes are drawn into it (hirav/clemv_api.h).
 //
-// THE KEYBOARD is the IIgs's ADB keyboard, key for key (Apple's key codes):
+// THE KEYBOARD is the IIgs's ADB keyboard (Apple's key codes), two ways (the setting `keyboard`):
+// positions (the default: key for key, the IIgs's key where the PC's is) or characters (what the
+// PC's key types is what the IIgs gets, on its US layout: the IIgs's Shift pressed for a character
+// that needs it, the PC's own not passed on; a key typing no such character goes by position).
 //
-//   left Alt       Open Apple (Command)      right Alt, Windows   Option
-//   F12            RESET (Ctrl+Shift+F12 Control-Reset, Ctrl+Alt+F12 a restart;
-//                  Ctrl+F11 / Ctrl+F12 alone size the picture)
-//   Caps Lock      Caps Lock                 Pause                pause
+//   right Alt, Windows   Option              Caps Lock      Caps Lock
+//   Pause          pause                     (Ctrl+F11 / Ctrl+F12 size the picture)
+//
+// THE IIgs'S OWN KEYS AND ITS JOYSTICK are game controls (lib/libu/upadmap.hpp; docs/Gamepads.md
+// "Clemens"): Open Apple, Option, Control, RESET (Ctrl+Shift+RESET Control-Reset, Ctrl+Open
+// Apple+RESET a restart), and joystick 0 -- buttons 0 and 1, its four directions, its X and Y as
+// axes -- bound in /sd/config/Clemens/controls.cfg over controls.base.cfg (left Alt, right Alt,
+// left Ctrl, F12; the joystick unbound: the IIgs has a keypad of its own). Ctrl+F2 opens the
+// system's dialog for them. A key bound to one is the function's, not typed.
 //
 // THE MOUSE is the IIgs's: its own cursor follows the pointer.
 //
@@ -61,6 +69,7 @@
 #include "ucfg.hpp"
 #include "hirav/clemv_api.h"
 #include "ui/fit.hpp"
+#include "upadmap.hpp"                     // the game controls (lib/libu)
 
 using namespace u;
 
@@ -182,8 +191,11 @@ void sound_out(u32 n, const i16* from) {
 // ---------------------------------------------------------------------------
 //  One display frame
 // ---------------------------------------------------------------------------
+void controls_frame();                     // (Keys, below)
+
 void run_frame() {
     const Clock t0 = clock();
+    controls_frame();                                  // the IIgs's keys pressed and let go, the joystick
     clemv_frame();
     const Clock t1 = clock();
     picture();
@@ -254,26 +266,119 @@ u8 adb_code(u32 code) {
     return kNone;
 }
 
-bool g_down[128] = {};                     // ADB keys held: let go when the focus goes
+// Characters: a character's key on the IIgs's US layout (as a PC key's usage, then adb_code),
+// and whether it is typed with Shift. 0: none.
+u8 us_key_of(u32 ch, bool& shift) {
+    static const char kPlain[] = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./ ";
+    static const char kShifted[] = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?";
+    static const u8 kUsage[] = {
+        usys::HID_KEY_GRAVE, usys::HID_KEY_1, usys::HID_KEY_2, usys::HID_KEY_3, usys::HID_KEY_4, usys::HID_KEY_5,
+        usys::HID_KEY_6, usys::HID_KEY_7, usys::HID_KEY_8, usys::HID_KEY_9, usys::HID_KEY_0, usys::HID_KEY_MINUS,
+        usys::HID_KEY_EQUALS, usys::HID_KEY_Q, usys::HID_KEY_W, usys::HID_KEY_E, usys::HID_KEY_R, usys::HID_KEY_T,
+        usys::HID_KEY_Y, usys::HID_KEY_U, usys::HID_KEY_I, usys::HID_KEY_O, usys::HID_KEY_P, usys::HID_KEY_LBRACKET,
+        usys::HID_KEY_RBRACKET, usys::HID_KEY_BACKSLASH, usys::HID_KEY_A, usys::HID_KEY_S, usys::HID_KEY_D,
+        usys::HID_KEY_F, usys::HID_KEY_G, usys::HID_KEY_H, usys::HID_KEY_J, usys::HID_KEY_K, usys::HID_KEY_L,
+        usys::HID_KEY_SEMICOLON, usys::HID_KEY_APOSTROPHE, usys::HID_KEY_Z, usys::HID_KEY_X, usys::HID_KEY_C,
+        usys::HID_KEY_V, usys::HID_KEY_B, usys::HID_KEY_N, usys::HID_KEY_M, usys::HID_KEY_COMMA, usys::HID_KEY_PERIOD,
+        usys::HID_KEY_SLASH, usys::HID_KEY_SPACE,
+    };
+    for (u32 i = 0; kPlain[i]; ++i) if (u32(u8(kPlain[i])) == ch) { shift = false; return kUsage[i]; }
+    for (u32 i = 0; kShifted[i]; ++i) if (u32(u8(kShifted[i])) == ch) { shift = true; return kUsage[i]; }
+    return 0;
+}
+
+constexpr u8 kAdbShift = 0x38;
+bool g_characters = false;                 // the setting `keyboard`: characters (else positions)
+u8   g_held[128] = {};                     // ADB keys held, by how many: let go when the focus goes
+u8   g_sent[256];                          // by PC key: the ADB key its press holds (kNone: none; release_all)
+bool g_sent_shift[256] = {};               // ...with the IIgs's Shift for it
+bool g_caps = false;
+void hold(u8 adb, bool down) {
+    if (adb >= 128) return;
+    if (down) { if (g_held[adb]++ == 0) clemv_key(adb, 1, g_caps ? 1 : 0); }
+    else if (g_held[adb] && --g_held[adb] == 0) clemv_key(adb, 0, g_caps ? 1 : 0);
+}
+
+// The game controls: an ADB key held while the function is (Open Apple, Option, Control, RESET),
+// or joystick 0's buttons, directions and axes.
+enum Kind : u8 { kAdb, kButton, kDir, kAxis };
+struct Function { const char* name; Kind kind; u8 n; };   // n: the ADB key; the button; the direction; the paddle
+constexpr u8 kStickUp = 1, kStickDown = 2, kStickLeft = 4, kStickRight = 8;
+constexpr Function kFunctions[] = {
+    {"Open Apple", kAdb, 0x37}, {"Option", kAdb, 0x3A}, {"Control", kAdb, 0x36}, {"RESET", kAdb, 0x7F},
+    {"Joystick button 0", kButton, 0}, {"Joystick button 1", kButton, 1},
+    {"Joystick up", kDir, kStickUp}, {"Joystick down", kDir, kStickDown},
+    {"Joystick left", kDir, kStickLeft}, {"Joystick right", kDir, kStickRight},
+    {"Joystick X:axis", kAxis, 0}, {"Joystick Y:axis", kAxis, 1},
+};
+constexpr u32 kFunctionCount = sizeof kFunctions / sizeof kFunctions[0];
+upadmap::Input* g_controls = nullptr;
+upadmap::Edges  g_edges;
+
+// Once a frame: the ADB keys pressed and let go, and joystick 0 -- a paddle at its end while a
+// direction is held, else where its axis is (511, the middle, with none).
+void controls_frame() {
+    if (!g_controls) return;
+    g_controls->poll();
+    g_edges.each(*g_controls, 0, [](u32 f, bool down) { if (kFunctions[f].kind == kAdb) hold(kFunctions[f].n, down); });
+    unsigned buttons = 0;
+    u8 dir = 0;
+    int paddle[2] = {511, 511};
+    for (u32 f = 0; f < kFunctionCount; ++f) {
+        const Function& fn = kFunctions[f];
+        if (fn.kind == kButton && g_controls->down(0, f)) buttons |= 1u << fn.n;
+        else if (fn.kind == kDir && g_controls->down(0, f)) dir |= fn.n;
+        else if (fn.kind == kAxis) paddle[fn.n] = int((g_controls->axis(0, f) + 32768) * 1023 / 65535);
+    }
+    g_controls->end_frame();
+    clemv_paddle(dir & kStickLeft ? 0 : dir & kStickRight ? 1023 : paddle[0],
+                 dir & kStickUp ? 0 : dir & kStickDown ? 1023 : paddle[1], buttons);
+}
 
 void key(const usys::WmEvent& e) {
     using namespace usys;
     if (g_pic.key(e)) return;                         // Ctrl+F11 / Ctrl+F12: the next whole size (picture.hpp)
+    if (upadmap::dialog_key(e)) {                     // Ctrl+F2: the game controls' dialog
+        if (g_controls && g_controls->open_dialog("Clemens", nullptr, 0) <= 0) say("the controls dialog would not start");
+        return;
+    }
+    if (g_controls) g_controls->key(e);
     const bool down = e.y & KEY_PRESSED;
+    g_caps = (e.y & MOD_CAPS) != 0;
     if (e.x == KEY_PAUSE) {
         if (down && !(e.y & KEY_REPEAT)) { g_paused = !g_paused; say(g_paused ? "paused" : "running"); }
         return;
     }
-    const u8 adb = adb_code(usys::key_usage(e.a));
-    if (adb == kNone) return;
+    const u8 usage = u8(usys::key_usage(e.a));
     if (down && (e.y & KEY_REPEAT)) return;  // the IIgs repeats keys itself
-    if (down == g_down[adb]) return;
-    g_down[adb] = down;
-    clemv_key(adb, down, (e.y & MOD_CAPS) != 0);
+    if (down && g_controls && g_controls->key_bound(0, usage)) return;   // a function's key (controls_frame)
+    // The Shifts: the IIgs's by position; with characters, a character's own instead.
+    if (g_characters && (usage == HID_KEY_LSHIFT || usage == HID_KEY_RSHIFT)) return;
+    if (!down) {                                      // to the key its press went to
+        if (g_sent[usage] != kNone) {
+            hold(g_sent[usage], false);
+            if (g_sent_shift[usage]) hold(kAdbShift, false);
+        }
+        g_sent[usage] = kNone; g_sent_shift[usage] = false;
+        return;
+    }
+    u8 adb = kNone;
+    bool shift = false;
+    if (g_characters && e.b && !(e.y & (MOD_CTRL | MOD_ALT | MOD_GUI)))
+        if (const u8 u = us_key_of(e.b, shift)) adb = adb_code(u);
+    if (adb == kNone) { adb = adb_code(usage); shift = false; }   // by position
+    if (adb == kNone || adb == g_sent[usage]) return;
+    if (g_sent[usage] != kNone) { hold(g_sent[usage], false); if (g_sent_shift[usage]) hold(kAdbShift, false); }
+    g_sent[usage] = adb; g_sent_shift[usage] = shift;
+    if (shift) hold(kAdbShift, true);
+    hold(adb, true);
 }
 
 void release_all() {
-    for (u32 k = 0; k < 128; ++k) if (g_down[k]) { g_down[k] = false; clemv_key(k, 0, 0); }
+    for (u32 k = 0; k < 128; ++k) if (g_held[k]) { g_held[k] = 0; clemv_key(k, 0, 0); }
+    for (u32 i = 0; i < 256; ++i) { g_sent[i] = kNone; g_sent_shift[i] = false; }
+    if (g_controls) g_controls->all_up();
+    g_edges.release(0, [](u32, bool) {});
 }
 
 void pointer(const usys::WmEvent& e) {
@@ -510,6 +615,21 @@ int umain(const Args& args) {
     }
     // the ROM stays: the machine reads it where it is
     if (clemv_init(rom, ram, say, verbose[0] == 'y')) return 1;
+    {
+        // The keyboard's way, and the game controls: controls.cfg beside the settings, over its base.
+        release_all();                                 // (every PC key holding none)
+        char mode[16] = {};
+        g_characters = g_config.get("keyboard", mode, sizeof mode) && ustr(mode) == ustr("characters");
+        static char name[96], cpath[kPath];
+        static const char* names[kFunctionCount];
+        for (u32 f = 0; f < kFunctionCount; ++f) names[f] = kFunctions[f].name;
+        ucfg::app_name(args, name, sizeof name);
+        cat(cpath, kPath, "/sd/config/", name, "/controls.cfg");
+        g_controls = new upadmap::Input();
+        g_controls->begin(cpath, names, kFunctionCount, 1);
+        if (!g_controls->load()) Line().s("clemens: controls: neither ").s(cpath).s(" nor its .base.cfg").out();
+        Line().s("clemens: keyboard by ").s(g_characters ? "characters" : "positions").out();
+    }
 
     // 640 mode blended: the setting, or --blend-640
     char blend[8] = "no";

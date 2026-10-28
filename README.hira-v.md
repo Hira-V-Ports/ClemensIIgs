@@ -38,6 +38,16 @@ Makefile, for both machines): newlib's riscv32 one is `unsigned long`, the same 
 Clemens's prototypes and definitions then disagree. `compat.c` is built
 without it (it is newlib's own).
 
+## The keyboard and the joystick
+
+The keyboard is the IIgs's ADB keyboard, two ways (the setting `keyboard`): by position (the
+default: key for key) or by characters (what the PC's key types is what the IIgs gets, on its US
+layout, the IIgs's Shift pressed for a character that needs it). Its own keys and joystick 0 are
+game controls (docs/Gamepads.md, "Clemens"): Open Apple, Option, Control, RESET, and the joystick's
+two buttons, four directions and X and Y axes (`clemv_paddle`), bound in `controls.cfg` (defaults:
+left Alt, right Alt, left Ctrl, F12; the joystick unbound, since the IIgs has its own keypad).
+Ctrl+F2 opens the dialog.
+
 ## The window
 
 The picture is 640 × 400: a canvas view of 640 × 200, a palette a row (`WM_INDEXED4`), text and
