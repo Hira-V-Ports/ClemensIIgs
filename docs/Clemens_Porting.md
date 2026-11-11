@@ -17,7 +17,7 @@ Blackhole it was first checked by hand on 2026-10-23, booting
 figures here are the Tang's, from the emulator, not measured on the board; open
 items in §6.
 
-The sixth emulator port (`docs/MIIemu_Porting.md` and the four before it).
+The sixth emulator port (`software/ports/MIIemu/docs/MIIemu_Porting.md` and the four before it).
 Only what was new is told here. The IIgs is a different size of problem from
 the 8-bit machines. A 65816 at 2.8 MHz drives eight devices, and Clemens
 syncs every one of them after every instruction. Most of this document is
