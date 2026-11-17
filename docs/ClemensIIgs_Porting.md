@@ -1,6 +1,6 @@
 # Porting Clemens to Hira-V: what we learned
 
-`Clemens.app` ("Clemens") is an Apple IIgs (ROM 3), from Samir Sinha's Clemens.
+`ClemensIIgs.app` ("Clemens IIgs") is an Apple IIgs (ROM 3), from Samir Sinha's Clemens.
 It boots ProDOS and DOS 3.3 from its 5.25" drives and GS/OS 6.0.2 from its
 3.5" drives to the Finder. The window is a Super Hi-Res desktop on an indexed
 canvas, and the Finder is driven by the IIgs's own mouse.
@@ -8,7 +8,7 @@ canvas, and the Finder is driven by the IIgs's own mouse.
 In the emulator, an idle Finder frame takes **7.4 ms of its 16.7**. As ported
 it took 17.4 ms and fell behind. Every change that got it there was held
 **exactly** to upstream: every frame's machine state, sound and picture, on
-eight runs. The code and its README are in `software/ports/Clemens/`.
+eight runs. The code and its README are in `software/ports/ClemensIIgs/`.
 
 **Status (2026-10-26).** Built for both machines, the Tang (A25, RV32) and the
 Blackhole (X280, RV64), and tested working on both (2026-10-26). On the

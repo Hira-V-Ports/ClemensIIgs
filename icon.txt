@@ -1,4 +1,4 @@
-# Clemens.app: the Apple IIgs -- platinum case and keyboard, a Super Hi-Res desktop on the monitor
+# ClemensIIgs.app: the Apple IIgs -- platinum case and keyboard, a Super Hi-Res desktop on the monitor
 B = #c9c6bd
 E = #7d7a72
 K = #4a4844

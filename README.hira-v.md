@@ -1,4 +1,4 @@
-# Clemens.app: Clemens on Hira-V
+# ClemensIIgs.app ("Clemens IIgs"): Clemens on Hira-V
 
 An Apple IIgs (ROM 3) with 4 MiB (1-8 MiB, `ram =`), two 3.5" and two 5.25"
 drives, the Ensoniq DOC and the Apple II speaker, the ADB keyboard and mouse,

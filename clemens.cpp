@@ -1,11 +1,11 @@
-// clemens -- Clemens.app ("Clemens"): Samir Sinha's Clemens, an Apple IIgs
+// clemens -- ClemensIIgs.app ("Clemens IIgs"): Samir Sinha's Clemens, an Apple IIgs
 // (ROM 3) with 4 MiB, two 3.5" and two 5.25" drives, in a window.
 //
-//   Clemens                      the IIgs with no disk: its "Check startup device"
-//   Clemens System.2mg           an 800K disk in 3.5" drive 1 (slot 5), booted
-//   Clemens prodos.po            a 140K disk in 5.25" drive 1 (slot 6)
-//   Clemens A.2mg B.po           ...one in each, as their sizes say
-//   Clemens dos33 +RUN HELLO|    ...everything after the + typed 25 s in, | a RETURN
+//   ClemensIIgs                  the IIgs with no disk: its "Check startup device"
+//   ClemensIIgs System.2mg       an 800K disk in 3.5" drive 1 (slot 5), booted
+//   ClemensIIgs prodos.po        a 140K disk in 5.25" drive 1 (slot 6)
+//   ClemensIIgs A.2mg B.po       ...one in each, as their sizes say
+//   ClemensIIgs dos33 +RUN HELLO|  ...everything after the + typed 25 s in, | a RETURN
 //   ... --size=WxH, --size=I:O   open the 640 x 400 picture at that size, not the
 //                                  last one (--size=auto: the biggest whole size that fits); picture.hpp
 //   ... --blend-640              Super Hi-Res 640 mode blended, as a monitor showed
@@ -25,7 +25,7 @@
 // character set: the enhanced //e's video ROM (Apple2e_Enhanced_Video.rom,
 // 4 KiB). Apple's, and not free to give away: put them in a `roms` folder.
 //
-// THE SETTINGS, /sd/config/Clemens/app.cfg over app.base.cfg (ucfg):
+// THE SETTINGS, /sd/config/ClemensIIgs/app.cfg over app.base.cfg (ucfg):
 //
 //   roms = /sd/data/roms/iigs/     where the ROMs are; one line a folder, in order
 //   disks = /sd/data/assets/iigs/  where a bare disk name is looked for; likewise
@@ -54,9 +54,9 @@
 //   Pause          pause                     (Ctrl+F11 / Ctrl+F12 size the picture)
 //
 // THE IIgs'S OWN KEYS AND ITS JOYSTICK are game controls (lib/libu/upadmap.hpp; docs/Gamepads.md
-// "Clemens"): Open Apple, Option, Control, RESET (Ctrl+Shift+RESET Control-Reset, Ctrl+Open
+// "Clemens IIgs"): Open Apple, Option, Control, RESET (Ctrl+Shift+RESET Control-Reset, Ctrl+Open
 // Apple+RESET a restart), and joystick 0 -- buttons 0 and 1, its four directions, its X and Y as
-// axes -- bound in /sd/config/Clemens/controls.cfg over controls.base.cfg (left Alt, right Alt,
+// axes -- bound in /sd/config/ClemensIIgs/controls.cfg over controls.base.cfg (left Alt, right Alt,
 // left Ctrl, F12; the joystick unbound: the IIgs has a keypad of its own). Ctrl+F2 opens the
 // system's dialog for them. A key bound to one is the function's, not typed.
 //
@@ -339,7 +339,7 @@ void key(const usys::WmEvent& e) {
     using namespace usys;
     if (g_pic.key(e)) return;                         // Ctrl+F11 / Ctrl+F12: the next whole size (picture.hpp)
     if (upadmap::dialog_key(e)) {                     // Ctrl+F2: the game controls' dialog
-        if (g_controls && g_controls->open_dialog("Clemens", nullptr, 0) <= 0) say("the controls dialog would not start");
+        if (g_controls && g_controls->open_dialog("Clemens IIgs", nullptr, 0) <= 0) say("the controls dialog would not start");
         return;
     }
     if (g_controls) g_controls->key(e);
@@ -449,7 +449,7 @@ void join(char* d, u32 cap, const char* dir, const char* name, const char* ext =
     cat(d + u::strlen(d), cap - u::strlen(d), ext);
 }
 
-ucfg::Cfg g_config;                         // /sd/config/Clemens/app[.base].cfg
+ucfg::Cfg g_config;                         // /sd/config/ClemensIIgs/app[.base].cfg
 
 template <class F> void each_folder(const char* key, const char* d1, const char* d2, F&& look) {
     if (g_config.each(key, [&](const char* dir, u32) { look(dir); }) == 0) { look(d1); look(d2); }
@@ -486,7 +486,7 @@ bool is_file(const char* path) {
 //
 // A path to a FOLDER is taken by its last name, as a bare one: Navigator's shell
 // hands a program a word that names something in its current folder as the
-// absolute path, so "Clemens system" typed in /sd arrived as /sd/system -- the
+// absolute path, so "ClemensIIgs system" typed in /sd arrived as /sd/system -- the
 // system services' folder -- and was read as a disk. A folder is never a disk.
 bool find(const char* arg, char* path) {
     char base[kPath];
@@ -636,7 +636,7 @@ int umain(const Args& args) {
     g_config.get("blend640", blend, sizeof blend);
     bool blended = blend[0] == 'y';
 
-    char title[usys::kTitleMax] = "Clemens";
+    char title[usys::kTitleMax] = "Clemens IIgs";
     u32 used = 0;
     bool named = false;
     for (u32 a = 1; a < args.count(); ++a) {
@@ -663,8 +663,8 @@ int umain(const Args& args) {
         if (insert(path, &used)) return 1;
         if (!named) {                                   // the first disk names the window
             named = true;
-            // "Clemens - System" for System.2mg (the file's name, without folder
-            // or extension); just "Clemens" with no disk.
+            // "Clemens IIgs - System" for System.2mg (the file's name, without folder
+            // or extension); just "Clemens IIgs" with no disk.
             const char* name = path;
             for (const char* s = path; *s; ++s) if (*s == '/') name = s + 1;
             u32 end = u::strlen(name);

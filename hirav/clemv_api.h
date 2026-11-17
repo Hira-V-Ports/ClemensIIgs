@@ -1,6 +1,6 @@
 #pragma once
 // clemv_api.h -- the machine (hirav/glue.c, the Clemens core) as the frontend
-// (Clemens/clemens.cpp, freestanding) sees it (Hira-V; not part of Clemens).
+// (ClemensIIgs/clemens.cpp, freestanding) sees it (Hira-V; not part of Clemens).
 // Plain C: the two halves are built against different headers.
 #include <stdint.h>
 
