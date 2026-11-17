@@ -1,9 +1,9 @@
-// gshost.c -- Clemens.app's machine built for the host: the reference the
+// gshost.c -- ClemensIIgs.app's machine built for the host: the reference the
 // app is held to, and the record every change to the core is checked against
 // (Hira-V; not part of Clemens). The same core and glue as the app.
 //
-//   cc -O2 -std=gnu11 -w -DHIRAV -IClemens/hirav -IClemens/clemens \
-//      Clemens/clemens/*.c Clemens/hirav/glue.c Clemens/host/gshost.c -o gshost
+//   cc -O2 -std=gnu11 -w -DHIRAV -IClemensIIgs/hirav -IClemensIIgs/clemens \
+//      ClemensIIgs/clemens/*.c ClemensIIgs/hirav/glue.c ClemensIIgs/host/gshost.c -o gshost
 //   ./gshost ROM FRAMES [OUT]
 //
 // ROM: ROM 3, 256 KiB (banks $FC-$FF). OUT.txt (default "gshost"): each
@@ -92,7 +92,7 @@ int main(int argc, char ** argv)
 		fclose(c);
 	}
 	clemv_picture_setup(charrom);
-	// GSHOST_BLEND: 640 mode's pairs blended (Clemens.app's --blend-640)
+	// GSHOST_BLEND: 640 mode's pairs blended (ClemensIIgs.app's --blend-640)
 	if (getenv("GSHOST_BLEND")) clemv_blend640(1);
 	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
 	const char * out = argc > 3 ? argv[3] : "gshost";
