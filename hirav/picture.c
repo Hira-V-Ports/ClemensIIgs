@@ -1,3 +1,9 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// The IIgs colour table is Clemens's (clem_display.cpp, MIT; see LICENSE.txt).
+//
 // picture.c -- the IIgs's screen on Hira-V's GPU (Model C2): the pictures,
 // as 4-bit palette indices on an INDEXED4 canvas, text and all
 // (Hira-V; not part of Clemens). Clemens's own host draws with shaders; its

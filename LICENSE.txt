@@ -49,10 +49,9 @@ NOTES
    port builds against is MPL-2.0. The full MPL-2.0 text is at the end of
    this file.
 
-   These Hira-V files also contain code or tables taken from upstream, so
-   they carry no MPL-2.0 notice, and upstream's licence applies to the
-   upstream parts in them: hirav/picture.c (the IIgs colour table of
-   Clemens's host, clem_display.cpp).
+   hirav/picture.c carries the MPL-2.0 notice too; its IIgs colour table is
+   taken from Clemens's host (clem_display.cpp), and the MIT licence above
+   applies to that table.
 
    The MIT licence above covers Clemens's files. No GPL code is linked into
    ClemensIIgs.app.
