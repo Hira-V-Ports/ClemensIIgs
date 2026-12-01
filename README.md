@@ -18,9 +18,9 @@ Hira-V as an app bundle. Hira-V's `software/ports/README.md` describes them all.
 
 ## Licence
 
-MIT: [LICENCE.txt](LICENCE.txt) has the full text (upstream's, also kept as
+MIT: [LICENSE.txt](LICENSE.txt) has the full text (upstream's, also kept as
 [clemens/LICENSE.txt](clemens/LICENSE.txt)); `clemens/external/cross_endian.h` is public domain.
-Hira-V's own files here (below) have no licence stated yet: Hira-V itself names none (see LICENCE.txt).
+Hira-V's own files here (the table below) are under the Mozilla Public License 2.0 (MPL-2.0), as is the Hira-V SDK the port builds against; each of their source files carries MPL-2.0's notice, and the MPL-2.0 text is at the end of LICENSE.txt. `hirav/picture.c` also hold code or tables taken from upstream, so they carry no MPL notice; LICENSE.txt says why.
 
 ## What Hira-V changed and added
 

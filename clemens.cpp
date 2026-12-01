@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // clemens -- ClemensIIgs.app ("Clemens IIgs"): Samir Sinha's Clemens, an Apple IIgs
 // (ROM 3) with 4 MiB, two 3.5" and two 5.25" drives, in a window.
 //

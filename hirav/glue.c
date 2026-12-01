@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // glue.c -- the Apple IIgs around the Clemens core, for Hira-V (Hira-V; not
 // part of Clemens). It takes the place of Clemens's own host (host/: ImGui,
 // sokol, its backend thread): the frontend reads the ROM and hands its bytes

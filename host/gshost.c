@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
 // gshost.c -- ClemensIIgs.app's machine built for the host: the reference the
 // app is held to, and the record every change to the core is checked against
 // (Hira-V; not part of Clemens). The same core and glue as the app.
