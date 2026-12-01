@@ -43,7 +43,7 @@ without it (it is newlib's own).
 The keyboard is the IIgs's ADB keyboard, two ways (the setting `keyboard`): by position (the
 default: key for key) or by characters (what the PC's key types is what the IIgs gets, on its US
 layout, the IIgs's Shift pressed for a character that needs it). Its own keys and joystick 0 are
-game controls (docs/Gamepads.md, "Clemens"): Open Apple, Option, Control, RESET, and the joystick's
+game controls (docs/Gamepads.md, "Clemens IIgs"): Open Apple, Option, Control, RESET, and the joystick's
 two buttons, four directions and X and Y axes (`clemv_paddle`), bound in `controls.cfg` (defaults:
 left Alt, right Alt, left Ctrl, F12; the joystick unbound, since the IIgs has its own keypad).
 Ctrl+F2 opens the dialog.
@@ -77,11 +77,11 @@ None are in the repo (`.gitignore`). In a `roms` folder
 
 Disks in a `disks` folder (`/net/data/assets/iigs/`,
 `/sd/data/assets/iigs/`): `.2mg`, `.po`, `.woz`
-(over 140K: a 3.5" disk; 140K: a 5.25"), `.dsk`, `.do`. `Clemens system`
+(over 140K: a 3.5" disk; 140K: a 5.25"), `.dsk`, `.do`. `ClemensIIgs system`
 boots `system.2mg` (GS/OS 6.0.2's System disk: to the Finder in about 150
-emulated seconds, as a real floppy does). `Clemens dos33 +RUN HELLO|` types
+emulated seconds, as a real floppy does). `ClemensIIgs dos33 +RUN HELLO|` types
 the text 25 s in (`|` a RETURN). Read-only for now: nothing is written back. A path to a folder
-is taken by its last name as a bare disk name, so `Clemens system` typed in
+is taken by its last name as a bare disk name, so `ClemensIIgs system` typed in
 Navigator in `/sd` (which the shell hands over as `/sd/system`, the system
 services' folder) still finds `system.2mg` (`76f09d8`, 2026-10-23).
 

@@ -143,7 +143,7 @@ text layer**. The details are in `hirav/picture.c`.
   follows the host's (both show for now).
 - **Typing.** `clemv_type` types from a frame number: one key every four
   frames, Shift where needed, letters with Caps Lock, and `|` for RETURN.
-  - On the command line, `Clemens dos33 +10 PRINT 42|RUN|` types after 25 s.
+  - On the command line, `ClemensIIgs dos33 +10 PRINT 42|RUN|` types after 25 s.
   - At frame 600 DOS 3.3 is still booting, and the keys are lost.
   - Typing is also what drives the compute benchmark (section 5).
 
@@ -229,7 +229,7 @@ and its memory accesses were most of the rest.
 | now (8a5478d) | 10.1 | 9.8-10.6 | **7.4** | **8.81** |
 
 The first probe (27.5 ms) was before the 64-bit divides were dealt with. The
-Applesoft loop is the compute benchmark: `Clemens dos33 +10 FOR I = 1 TO
+Applesoft loop is the compute benchmark: `ClemensIIgs dos33 +10 FOR I = 1 TO
 30000: X = X + I * 2: NEXT|RUN|`, measured over frames 1800-2400 (pure
 interpreter work).
 
