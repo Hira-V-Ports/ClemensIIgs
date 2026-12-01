@@ -26,8 +26,8 @@ its cards (the Mockingboard).
 
 ## Status
 
-Built for both machines (`DYN_APPS` in `software/Makefile`), and tested working
-on both (2026-10-26).
+Built for every machine (`DYN_APPS` in `software/Makefile`), and tested working
+on the Tang and the Blackhole (2026-10-26).
 - **The Tang** (A25, RV32): held to upstream by `host/gshost.c` (below); no
   `emu/tests/` suite yet. It works on the board; its speed there is not measured.
 - **The Blackhole** (X280, RV64): first checked by hand on 2026-10-23, booting
