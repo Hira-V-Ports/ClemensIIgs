@@ -99,14 +99,24 @@ text layer**. The details are in `hirav/picture.c`.
   palette RAM change rewrites the rows' palettes, not their pixels;
   "3200 colour" pictures show the palettes as the frame ends.
 - **Blended 640 mode** (`--blend-640`, setting `blend640 = yes`; off by
-  default): each pair of pixels is shown as the average of its two colours,
-  as an IIgs monitor blurred them, so the Finder's blue-and-white stripes are
-  its periwinkle desktop. A pair is one of 32 blends (its two 2-bit pixels
-  from columns +8 and +12, or +0 and +4), so a line's palette is made from
-  the blends it uses. A line that would need more than 16 different colours
-  is drawn exactly instead (never with the standard palette, whose halves
-  match; the Finder screen has none). A palette change redraws the 640 lines,
-  since their palettes come from their pixels.
+  default): each pixel is drawn through the kernel [1/4, 1/2, 1/4] across
+  its neighbours, as an IIgs monitor softened them. Every pixel keeps its
+  place, and the Finder's blue-and-white stripes are its periwinkle desktop
+  whichever column they start in (the kernel cancels a 2-pixel pattern
+  exactly).
+  - A pixel's colour is fixed by its column in the group of 4 and the three
+    2-bit pixels: 8 bits, which is its index. So blended, the canvas is
+    `WM_INDEXED8_ROWS` (256 colours a row) and a 640 line's palette is the
+    256 colours its SCB palette makes: no line ever runs out of colours.
+  - A byte and its two neighbouring pixels give its four indices from one
+    4096-entry table; the palettes are made again, as used, when the palette
+    RAM changes. The row wraps round (pixel -1 is pixel 639), so a dithered
+    pattern goes on unbroken to the edges.
+  - Every other row (320 mode, text, the Apple II modes) uses its 16 colours,
+    the palette's first 64 bytes, a byte a pixel. Exact drawing stays
+    `WM_INDEXED4`: the 8-bit rows cost the GPU a 1 KiB palette fetch a row.
+  - Checked on the host (`GSHOST_BLEND`): the Finder screen equals the kernel
+    applied to the exact picture, pixel for pixel.
 - **The Apple II modes** draw at 560 x 192 inside a 40 x 4 border:
   - lo-res and double lo-res in `picture.c`;
   - hi-res and double hi-res through Clemens's own `render.c`, which already

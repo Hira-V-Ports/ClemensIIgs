@@ -39,9 +39,12 @@ void srand(unsigned seed) { s_rand = seed; }
 static void say(const char * s) { fprintf(stderr, "%s\n", s); }
 
 // The window's canvas, here in memory: three buffers, drawn in turn as the
-// app's are; each row its palette, then its 4-bit pixels (text and all).
-static uint8_t s_canvases[CLEMV_BUFFERS][CLEMV_STRIDE * CLEMV_H];
+// app's are; each row its palette, then its 4-bit pixels (text and all), or
+// 8-bit ones blended (GSHOST_BLEND).
+static uint8_t s_canvases[CLEMV_BUFFERS][CLEMV_STRIDE8 * CLEMV_H];
 static uint8_t * s_canvas = s_canvases[0];		// the one last drawn
+static unsigned s_stride = CLEMV_STRIDE;		// CLEMV_STRIDE8 blended
+static int s_blended;
 
 static void write_ppm(const char * path)
 {
@@ -53,8 +56,9 @@ static void write_ppm(const char * path)
 			// each canvas row shown CLEMV_SHOWN_H / CLEMV_H times, as on the
 			// screen; a pixel the low nibble (x even) or high of its byte,
 			// through its row's palette
-			const uint8_t * row = s_canvas + y / (CLEMV_SHOWN_H / CLEMV_H) * CLEMV_STRIDE;
-			const unsigned v = (row[CLEMV_ROW_PALETTE + x / 2] >> ((x & 1) * 4)) & 15;
+			const uint8_t * row = s_canvas + y / (CLEMV_SHOWN_H / CLEMV_H) * s_stride;
+			const unsigned v = s_blended ? row[CLEMV_ROW_PALETTE8 + x]
+					: (row[CLEMV_ROW_PALETTE + x / 2] >> ((x & 1) * 4)) & 15;
 			uint32_t c;
 			memcpy(&c, row + v * 4, 4);
 			const uint8_t rgb[3] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16) };
@@ -96,8 +100,9 @@ int main(int argc, char ** argv)
 		fclose(c);
 	}
 	clemv_picture_setup(charrom);
-	// GSHOST_BLEND: 640 mode's pairs blended (ClemensIIgs.app's --blend-640)
-	if (getenv("GSHOST_BLEND")) clemv_blend640(1);
+	// GSHOST_BLEND: 640 mode blended, the canvas 8-bit (ClemensIIgs.app's --blend-640)
+	if (getenv("GSHOST_BLEND")) s_blended = clemv_blend640(1);
+	if (s_blended) s_stride = CLEMV_STRIDE8;
 	const int snap = getenv("GSHOST_SNAP") ? atoi(getenv("GSHOST_SNAP")) : 0;
 	const char * out = argc > 3 ? argv[3] : "gshost";
 	FILE * txt = fopen(path, "w");
@@ -150,12 +155,12 @@ int main(int argc, char ** argv)
 		// GSHOST_NOHASH: no per-frame hashes (for profiling the machine alone)
 		if (txt && !nohash) fprintf(txt, "%d %08x %08x %u\n", i, clemv_state_hash(), clemv_audio_hash(), clemv_steps());
 		s_canvas = s_canvases[i % CLEMV_BUFFERS];
-		clemv_draw(s_canvas, CLEMV_STRIDE, 0, (unsigned)i);
+		clemv_draw(s_canvas, s_stride, 0, (unsigned)i);
 		// GSHOST_PICHASH: a column more, the picture's hash (canvas: palettes, pixels, text)
 		if (txt && pichash) {
 			uint32_t h = 2166136261u;
 			const uint32_t * w = (const uint32_t *)s_canvas;
-			for (unsigned k = 0; k < sizeof s_canvases[0] / 4; k++) h = (h ^ w[k]) * 16777619u;
+			for (unsigned k = 0; k < s_stride * CLEMV_H / 4; k++) h = (h ^ w[k]) * 16777619u;
 			fprintf(txt, "pic %d %08x\n", i, h);
 		}
 		if (snap && i % snap == snap - 1) {

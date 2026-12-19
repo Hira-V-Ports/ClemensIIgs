@@ -47,7 +47,10 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 // THE PICTURE (hirav/picture.c), on the GPU's surfaces:
 //   the canvas, CLEMV_W x CLEMV_H 4-bit palette indices (WM_INDEXED4: each
 //   row its 16 colours, CLEMV_ROW_PALETTE bytes, then its pixels, two a byte,
-//   the left one low; CLEMV_STRIDE bytes a row at least), each row shown
+//   the left one low; CLEMV_STRIDE bytes a row at least) -- or, with 640 mode
+//   blended (clemv_blend640), 8-bit ones (WM_INDEXED8_ROWS: each row its 256
+//   colours, CLEMV_ROW_PALETTE8 bytes, then a byte a pixel; CLEMV_STRIDE8
+//   at least; a row that needs only 16 uses the first 16) -- each row shown
 //   CLEMV_SHOWN_H / CLEMV_H times (a render size 1 x 2 times the texture): the picture is CLEMV_W x
 //   CLEMV_SHOWN_H;
 //   text and all: the Apple II modes' 560 x 192 (text too) at (CLEMV_TEXT_X,
@@ -63,13 +66,18 @@ int clemv_insert(int drive, const uint8_t * image, uint32_t size, const char * e
 #define CLEMV_SHOWN_H 400
 #define CLEMV_ROW_PALETTE 64
 #define CLEMV_STRIDE (CLEMV_ROW_PALETTE + CLEMV_W / 2)
+#define CLEMV_ROW_PALETTE8 1024
+#define CLEMV_STRIDE8 (CLEMV_ROW_PALETTE8 + CLEMV_W)
 #define CLEMV_TEXT_X 40
 #define CLEMV_TEXT_Y 8
 void clemv_picture_setup(const uint8_t * charrom);
 int clemv_draw(uint8_t * canvas, uint32_t stride, unsigned xoff, unsigned buffer);
-// 640 mode blended (nonzero) or exact: each pair of pixels the average of its
-// two colours, as the IIgs's monitor blurred them, or each pixel its own.
-void clemv_blend640(int on);
+// 640 mode blended (nonzero) or exact: each pixel through the kernel
+// [1/4, 1/2, 1/4] across its neighbours, as the IIgs's monitor softened them,
+// or each pixel its own. Blended, the canvas is 8 bits a pixel (above): call
+// it before the first clemv_draw, and make the canvas as it answers --
+// nonzero if blended (0 too if there was no memory for its tables).
+int clemv_blend640(int on);
 
 // For measuring: the CPU steps the last frame took (instructions and the
 // like), and the 40-column text page as 24 lines of 40 ASCII characters.

@@ -22,12 +22,17 @@
 //     takes (+8, +12, +0, +4 -- so the thin lines of the Finder's dithering are
 //     exactly the IIgs's). One table look-up and one 16-bit store a byte.
 //     (A picture that changes palettes during the frame -- "3200 colours" --
-//     shows the palettes as the frame ends.) BLENDED (clemv_blend640), a 640
-//     mode line shows each pair of pixels as the average of its two colours,
-//     as a monitor did: the Finder's dithered thin lines are solid colours. A
-//     pair is one of 32 blends (its two 2-bit pixels from columns +8 and +12,
-//     or +0 and +4), so the row's palette is the ones the line uses -- a line
-//     that would need more than 16 different colours is drawn exactly instead.
+//     shows the palettes as the frame ends.)
+//   - BLENDED (clemv_blend640), the canvas is 8 bits a pixel (WM_INDEXED8_ROWS:
+//     256 colours a row, below) and a 640 mode line is drawn through the
+//     kernel [1/4, 1/2, 1/4], as a monitor softened it: every pixel keeps its
+//     place, its neighbours a quarter each, and the Finder's dithered thin
+//     lines are solid colours whichever column they start in. A pixel's colour
+//     is fixed by its column in the group of 4 and the three 2-bit pixels, 8
+//     bits: that is its index, and the row's palette the 256 colours the
+//     line's SCB palette makes (s_kern_pal, made again when the palette RAM
+//     changes). The row wraps round at its ends (pixel -1 is pixel 639, both
+//     column +4): a dithered pattern goes on unbroken.
 //   - the Apple II modes: every row the mode's colours -- lo-res's 16 (the
 //     border one of them), double hi-res's 16 in its order (likewise), hi-res's
 //     8 and the border as 8. They are drawn as before, a byte a pixel (lo-res
@@ -56,7 +61,8 @@
 
 #define CANVAS_W	640
 #define CANVAS_H	200
-#define PAL_BYTES	64		// a row's palette, its first bytes (WM_INDEXED4)
+#define PAL4_BYTES	64		// a row's palette, its first bytes: WM_INDEXED4's 16 colours
+#define PAL8_BYTES	1024	// WM_INDEXED8_ROWS's 256 (blended)
 #define A2_X		40		// the Apple II modes' picture in the canvas
 #define A2_Y		4
 #define BUFFERS		CLEMV_BUFFERS
@@ -113,7 +119,52 @@ static uint32_t		s_shr_pal[16][16];
 static uint32_t		s_a2_pal[16];
 static uint8_t		s_to4[256];
 static uint8_t		s_line[CANVAS_W];			// an Apple II mode's line, a byte a pixel
-static int			s_blend;					// 640 mode's pairs blended (clemv_blend640; kept across a setup)
+static int			s_blend;					// 640 mode blended, the canvas 8 bits a pixel (clemv_blend640; kept across a setup)
+
+// Blended: a 640 mode byte, with the pixel to its left and the one to its
+// right, to its 4 pixels' indices (the leftmost the lowest byte), and each
+// SCB palette's 256 kernel colours (made when first used after a change)
+// -- heap, 16 KiB each, only when blended
+static uint32_t *	s_kern;						// [(left << 10) | (byte << 2) | right]
+static uint32_t	(*s_kern_pal)[256];				// [16][256]
+static uint32_t		s_kern_stale;				// palettes to make again, a bit each
+
+// The canvas's format: where pixel x of a row is, and runs of pixels -- 4
+// bits a pixel (two a byte, the left one low) or, blended, 8. Every row but a
+// blended 640 one uses 16 colours, its palette's first 64 bytes, either way.
+static uint8_t *
+px_at(uint8_t *row, unsigned x)
+{
+	return s_blend ? row + PAL8_BYTES + x : row + PAL4_BYTES + x / 2;
+}
+
+static unsigned
+px_bytes(unsigned n)
+{
+	return s_blend ? n : n / 2;
+}
+
+// n pixels of colour c from x (both even)
+static void
+fill_px(uint8_t *row, unsigned x, unsigned n, unsigned c)
+{
+	memset(px_at(row, x), s_blend ? (int)c : (int)(c * 0x11), px_bytes(n));
+}
+
+// n pixels from x (both even), from bytes a pixel through map (NULL: the
+// bytes are the colours)
+static void
+put_px(uint8_t *row, unsigned x, const uint8_t *v, unsigned n, const uint8_t *map)
+{
+	uint8_t *o = px_at(row, x);
+	if (s_blend) {
+		for (unsigned i = 0; i < n; i++)
+			o[i] = map ? map[v[i]] : v[i];
+	} else {
+		for (unsigned i = 0; i < n; i += 2)
+			*o++ = map ? (uint8_t)(map[v[i]] | (map[v[i + 1]] << 4)) : (uint8_t)(v[i] | (v[i + 1] << 4));
+	}
+}
 
 static int
 differs(const uint8_t *a, const uint8_t *b, unsigned words)
@@ -127,6 +178,7 @@ differs(const uint8_t *a, const uint8_t *b, unsigned words)
 
 // Super Hi-Res: a byte to its 4 canvas pixels (two bytes of nibbles)
 static uint16_t		s_shr320[256], s_shr640[256];
+static uint32_t		s_shr320_8[256];			// blended: 320 mode's, a byte a pixel
 
 static uint32_t
 sig_of(const uint8_t *p, unsigned n, uint32_t h)
@@ -143,6 +195,7 @@ clemv_picture_setup(const uint8_t *charrom)
 	for (unsigned b = 0; b < 256; b++) {
 		const unsigned hi = b >> 4, lo = b & 15;
 		s_shr320[b] = (uint16_t)(hi | (hi << 4) | (lo << 8) | (lo << 12));
+		s_shr320_8[b] = hi | (hi << 8) | (lo << 16) | (lo << 24);
 		// 640 mode: four 2-bit pixels, from palette columns +8, +12, +0, +4
 		s_shr640[b] = (uint16_t)((8 + (b >> 6)) | ((12 + ((b >> 4) & 3)) << 4) |
 				((0 + ((b >> 2) & 3)) << 8) | ((4u + (b & 3)) << 12));
@@ -164,53 +217,67 @@ clemv_picture_setup(const uint8_t *charrom)
 	memset(s_text_sig, 0xff, sizeof(s_text_sig));
 }
 
-// Two colours averaged, each channel (rounding down).
-static uint32_t
-average(uint32_t a, uint32_t b)
+// The kernel's tables (clemv_blend640): each 640 mode byte with its
+// neighbours to its pixels' indices -- pixel k (0-3, the byte's bits 7-6 to
+// 1-0) is (k << 6) | (left << 4) | (itself << 2) | right
+static int
+kern_setup(void)
 {
-	return ((a & 0xfefefefeu) >> 1) + ((b & 0xfefefefeu) >> 1) + (a & b & 0x01010101u);
+	if (!s_kern)
+		s_kern = malloc(4096 * sizeof(uint32_t));
+	if (!s_kern_pal)
+		s_kern_pal = malloc(16 * sizeof(*s_kern_pal));
+	if (!s_kern || !s_kern_pal)
+		return 0;
+	for (unsigned key = 0; key < 4096; key++) {
+		const unsigned l = key >> 10, b = (key >> 2) & 0xff, r = key & 3;
+		const unsigned p0 = b >> 6, p1 = (b >> 4) & 3, p2 = (b >> 2) & 3, p3 = b & 3;
+		s_kern[key] = ((0u << 6) | (l << 4) | (p0 << 2) | p1) |
+				(((1u << 6) | (p0 << 4) | (p1 << 2) | p2) << 8) |
+				(((2u << 6) | (p1 << 4) | (p2 << 2) | p3) << 16) |
+				(((3u << 6) | (p2 << 4) | (p3 << 2) | r) << 24);
+	}
+	s_kern_stale = 0xffff;
+	return 1;
 }
 
-// A 640 mode line, blended, into canvas row y: each pair of pixels one colour,
-// the row's palette the line's blends. 0 if it needs more than 16 colours.
-static int
-shr_row_blended(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *src,
-		const uint32_t *pal, unsigned y)
+// SCB palette n's 256 kernel colours: a quarter of the left pixel's, a half
+// of its own, a quarter of the right one's, each channel rounded
+static const uint32_t *
+kern_pal(unsigned n)
 {
-	// which of the 32 blends the line uses: a byte's high nibble is a pair
-	// from columns +8 and +12, its low nibble one from +0 and +4
-	uint32_t used = 0;
-	for (unsigned x = 0; x < 160; x++)
-		used |= (1u << (src[x] >> 4)) | (0x10000u << (src[x] & 15));
-	uint32_t row_pal[16];
-	uint8_t ix[32];
-	unsigned n = 0;
-	for (unsigned c = 0; c < 32; c++) {
-		if (!(used >> c & 1))
-			continue;
-		const unsigned p = c & 15;
-		const uint32_t colour = c < 16 ? average(pal[8 + (p >> 2)], pal[12 + (p & 3)])
-				: average(pal[p >> 2], pal[4 + (p & 3)]);
-		unsigned k = 0;
-		while (k < n && row_pal[k] != colour)
-			k++;
-		if (k == n) {
-			if (n == 16)
-				return 0;
-			row_pal[n++] = colour;
+	uint32_t *out = s_kern_pal[n];
+	if (s_kern_stale >> n & 1) {
+		s_kern_stale &= ~(1u << n);
+		static const uint8_t column[4] = { 8, 12, 0, 4 };	// a pixel's group by its place in the byte
+		const uint32_t *pal = s_shr_pal[n];
+		for (unsigned i = 0; i < 256; i++) {
+			const unsigned k = i >> 6;
+			const uint32_t a = pal[column[(k + 3) & 3] + ((i >> 4) & 3)];
+			const uint32_t b = pal[column[k] + ((i >> 2) & 3)];
+			const uint32_t c = pal[column[(k + 1) & 3] + (i & 3)];
+			uint32_t v = 0xff000000u;
+			for (unsigned sh = 0; sh < 24; sh += 8)
+				v |= ((((a >> sh) & 0xff) + 2 * ((b >> sh) & 0xff) + ((c >> sh) & 0xff) + 2) >> 2) << sh;
+			out[i] = v;
 		}
-		ix[c] = (uint8_t)(k * 0x11);			// both pixels of the pair
 	}
-	while (n < 16)
-		row_pal[n++] = 0xff000000u;
-	uint8_t *row = canvas + y * stride;
-	memcpy(row, row_pal, PAL_BYTES);
-	uint8_t *o = row + PAL_BYTES + xoff / 2;
+	return out;
+}
+
+// A 640 mode line, blended, into canvas row y: its 256 kernel colours, then
+// each pixel's index (the row wraps round: pixel -1 is pixel 639)
+static void
+shr_row_blended(uint8_t *row, unsigned xoff, const uint8_t *src, unsigned palette)
+{
+	memcpy(row, kern_pal(palette), PAL8_BYTES);
+	uint32_t *out = (uint32_t *)(row + PAL8_BYTES + xoff);
+	unsigned l = src[159] & 3;
 	for (unsigned x = 0; x < 160; x++) {
-		o[2 * x] = ix[src[x] >> 4];
-		o[2 * x + 1] = ix[16 + (src[x] & 15)];
+		const unsigned b = src[x];
+		out[x] = s_kern[(l << 10) | (b << 2) | (src[x < 159 ? x + 1 : 0] >> 6)];
+		l = b & 3;
 	}
-	return 1;
 }
 
 // Super Hi-Res line y (0-199) into canvas row y: its palette, its pixels (the
@@ -220,24 +287,33 @@ shr_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *e1, unsi
 {
 	const uint8_t scb = e1[0x9d00 + y];
 	const uint8_t *src = e1 + 0x2000 + y * 160;
-	if (s_blend && (scb & 0x80) && shr_row_blended(canvas, stride, xoff, src, s_shr_pal[scb & 0x0f], y))
-		return;
 	uint8_t *row = canvas + y * stride;
-	uint16_t *out = (uint16_t *)(row + PAL_BYTES + xoff / 2);
-	memcpy(row, s_shr_pal[scb & 0x0f], PAL_BYTES);
+	if (s_blend && (scb & 0x80)) {
+		shr_row_blended(row, xoff, src, scb & 0x0f);
+		return;
+	}
+	memcpy(row, s_shr_pal[scb & 0x0f], PAL4_BYTES);
 	if (scb & 0x80) {
+		uint16_t *out = (uint16_t *)px_at(row, xoff);
 		for (unsigned x = 0; x < 160; x++)
 			out[x] = s_shr640[src[x]];
 	} else if (scb & 0x20) {
 		// fill mode: a 0 dot takes the colour to its left
-		uint8_t last = 0;
+		uint8_t last = 0, dots[640];
 		for (unsigned x = 0; x < 160; x++) {
 			uint8_t hi = src[x] >> 4, lo = src[x] & 15;
 			if (hi) last = hi; else hi = last;
 			if (lo) last = lo; else lo = last;
-			out[x] = (uint16_t)(hi | (hi << 4) | (lo << 8) | (lo << 12));
+			dots[4 * x] = dots[4 * x + 1] = hi;
+			dots[4 * x + 2] = dots[4 * x + 3] = lo;
 		}
+		put_px(row, xoff, dots, 640, NULL);
+	} else if (s_blend) {
+		uint32_t *out = (uint32_t *)px_at(row, xoff);
+		for (unsigned x = 0; x < 160; x++)
+			out[x] = s_shr320_8[src[x]];
 	} else {
+		uint16_t *out = (uint16_t *)px_at(row, xoff);
 		for (unsigned x = 0; x < 160; x++)
 			out[x] = s_shr320[src[x]];
 	}
@@ -248,9 +324,7 @@ shr_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *e1, unsi
 static void
 pack_line(uint8_t *canvas, uint32_t stride, unsigned xoff, unsigned y)
 {
-	uint8_t *o = canvas + y * stride + PAL_BYTES + (xoff + A2_X) / 2;
-	for (unsigned x = 0; x < 560; x += 2)
-		*o++ = (uint8_t)(s_to4[s_line[x]] | (s_to4[s_line[x + 1]] << 4));
+	put_px(canvas + y * stride, xoff + A2_X, s_line, 560, s_to4);
 }
 
 // Every row's palette (the Apple II mode's), and the border band around the
@@ -258,16 +332,15 @@ pack_line(uint8_t *canvas, uint32_t stride, unsigned xoff, unsigned y)
 static void
 border(uint8_t *canvas, uint32_t stride, unsigned xoff)
 {
-	const uint8_t b = (uint8_t)(s_to4[BORDER_IX] * 0x11);
+	const unsigned b = s_to4[BORDER_IX];
 	for (unsigned y = 0; y < CANVAS_H; y++) {
 		uint8_t *row = canvas + y * stride;
-		memcpy(row, s_a2_pal, PAL_BYTES);
-		uint8_t *px = row + PAL_BYTES + xoff / 2;
+		memcpy(row, s_a2_pal, PAL4_BYTES);
 		if (y < A2_Y || y >= A2_Y + 192) {
-			memset(px, b, CANVAS_W / 2);
+			fill_px(row, xoff, CANVAS_W, b);
 		} else {
-			memset(px, b, A2_X / 2);
-			memset(px + (A2_X + 560) / 2, b, (CANVAS_W - A2_X - 560) / 2);
+			fill_px(row, xoff, A2_X, b);
+			fill_px(row, xoff + A2_X + 560, CANVAS_W - A2_X - 560, b);
 		}
 	}
 }
@@ -297,9 +370,9 @@ lores_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *main, 
 			o += 14;
 		}
 		pack_line(canvas, stride, xoff, y);
-		uint8_t *px = canvas + y * stride + PAL_BYTES + (xoff + A2_X) / 2;
+		uint8_t *px = px_at(canvas + y * stride, xoff + A2_X);
 		for (unsigned k = 1; k < 4; k++)
-			memcpy(px + k * stride, px, 560 / 2);
+			memcpy(px + k * stride, px, px_bytes(560));
 	}
 }
 
@@ -320,13 +393,11 @@ text_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *main, c
 		unsigned border_c)
 {
 	const unsigned cols = col80 ? 80 : 40;
-	const uint8_t band = (uint8_t)(border_c * 0x11);
 	for (unsigned g = 0; g < 8; g++) {
 		uint8_t *row = canvas + (A2_Y + 8 * r + g) * stride;
-		memcpy(row, kGr16, PAL_BYTES);
-		uint8_t *px = row + PAL_BYTES + xoff / 2;
-		memset(px, band, A2_X / 2);
-		memset(px + (A2_X + 560) / 2, band, (CANVAS_W - A2_X - 560) / 2);
+		memcpy(row, kGr16, PAL4_BYTES);
+		fill_px(row, xoff, A2_X, border_c);
+		fill_px(row, xoff + A2_X + 560, CANVAS_W - A2_X - 560, border_c);
 		uint8_t *o = s_line;
 		for (unsigned x = 0; x < cols; x++) {
 			unsigned c = text_char(main, aux, offset, x, col80);
@@ -343,9 +414,7 @@ text_row(uint8_t *canvas, uint32_t stride, unsigned xoff, const uint8_t *main, c
 					*o++ = v;
 			}
 		}
-		uint8_t *q = px + A2_X / 2;
-		for (unsigned x = 0; x < 560; x += 2)
-			*q++ = (uint8_t)(s_line[x] | (s_line[x + 1] << 4));
+		put_px(row, xoff + A2_X, s_line, 560, NULL);
 	}
 }
 
@@ -387,12 +456,8 @@ clemv_picture(
 				s_shr_pal[i >> 4][i & 15] = 0xff000000u | ((b * 17) << 16) | ((g * 17) << 8) | (r * 17);
 			}
 			s_pal_frame = s_pic_frame;
+			s_kern_stale = 0xffff;		// the kernel colours made again as used
 			changed = 1;
-			// a blended line's palette is made from its pixels: drawn again
-			if (s_blend)
-				for (unsigned y = 0; y < 200; y++)
-					if (e1[0x9d00 + y] & 0x80)
-						s_shr_changed[y] = s_pic_frame;
 		}
 	} else if (s_pal_mode != mode || s_a2_pal[15] == 0 ||
 			s_a2_pal[s_to4[BORDER_IX]] != kGr16[border_c]) {
@@ -449,9 +514,13 @@ clemv_picture(
 		// palettes changed since this buffer last had them: every row's again
 		if (s_pal_drawn[buffer] < s_pal_frame) {
 			s_pal_drawn[buffer] = s_pic_frame;
-			for (unsigned y = 0; y < 200; y++)
-				if (!s_blend || !(e1[0x9d00 + y] & 0x80))	// a blended line was just drawn, palette and all
-					memcpy(canvas + y * stride, s_shr_pal[e1[0x9d00 + y] & 0x0f], PAL_BYTES);
+			for (unsigned y = 0; y < 200; y++) {
+				const uint8_t scb = e1[0x9d00 + y];
+				if (s_blend && (scb & 0x80))		// a blended line's: its kernel colours
+					memcpy(canvas + y * stride, kern_pal(scb & 0x0f), PAL8_BYTES);
+				else
+					memcpy(canvas + y * stride, s_shr_pal[scb & 0x0f], PAL4_BYTES);
+			}
 		}
 	} else if (mode != MODE_TEXT) {
 		clemens_get_graphics_video(&video, machine, mmio);
@@ -524,11 +593,14 @@ clemv_picture(
 	return changed;
 }
 
-void
+int
 clemv_blend640(int on)
 {
-	if (!on == !s_blend)
-		return;
-	s_blend = on != 0;
-	memset(s_frame_sig, 0xff, sizeof(s_frame_sig));	// every buffer drawn again
+	if (on && !kern_setup())
+		on = 0;							// no memory for the tables: exact, 4 bits
+	if (!on != !s_blend) {
+		s_blend = on != 0;
+		memset(s_frame_sig, 0xff, sizeof(s_frame_sig));	// every buffer drawn again
+	}
+	return s_blend;
 }

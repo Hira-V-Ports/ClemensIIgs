@@ -85,7 +85,7 @@ ClemensIIgs                  the IIgs with no disk: "Check startup device!"
 ClemensIIgs System.2mg       an 800K disk in 3.5" drive 1 (slot 5), booted
 ClemensIIgs prodos.po        a 140K disk in 5.25" drive 1 (slot 6); A.2mg B.po: one in each
 ClemensIIgs dos33 +RUN HELLO|  ...and everything after the + typed 25 s in (| a RETURN)
-ClemensIIgs --blend-640 ...  Super Hi-Res 640 mode blended, as a monitor showed it
+ClemensIIgs --blend-640 ...  Super Hi-Res 640 mode softened, as a monitor showed it ([1/4, 1/2, 1/4])
 ```
 
 ### Settings

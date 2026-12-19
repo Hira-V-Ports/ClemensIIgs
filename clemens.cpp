@@ -12,8 +12,8 @@
 //   ClemensIIgs dos33 +RUN HELLO|  ...everything after the + typed 25 s in, | a RETURN
 //   ... --size=WxH, --size=I:O   open the 640 x 400 picture at that size, not the
 //                                  last one (--size=auto: the biggest whole size that fits); picture.hpp
-//   ... --blend-640              Super Hi-Res 640 mode blended, as a monitor showed
-//                                  it (the setting blend640, below)
+//   ... --blend-640              Super Hi-Res 640 mode softened, as a monitor showed
+//                                  it ([1/4, 1/2, 1/4]; the setting blend640, below)
 //
 // THE CORE is Clemens's (Clemens/clemens/, Clemens/README.hira-v.md), the
 // machine around it hirav/glue.c, its picture hirav/picture.c, and the C
@@ -42,7 +42,8 @@
 //
 // THE PICTURE is 640 x 400: a canvas view of 640 x 200 4-bit palette indices,
 // each row its own 16 colours (WM_INDEXED4: Super Hi-Res's lines each the
-// palette its SCB names), text and all (hirav/picture.c) -- the CPU draws a
+// palette its SCB names; --blend-640 8-bit ones, WM_INDEXED8_ROWS, for the
+// kernel's 256 colours a row), text and all (hirav/picture.c) -- the CPU draws a
 // row once, the window manager draws the canvas at the window's size, box-
 // filtered (apps/common/picture.hpp: any drag, the window shrunk round the
 // picture on release; Ctrl+F11 / Ctrl+F12 the next whole size, 1/4 .. 4 times
@@ -542,7 +543,7 @@ int insert(const char* path, u32* used) {
 // ---------------------------------------------------------------------------
 //  Setting up
 // ---------------------------------------------------------------------------
-bool open_window(const char* title, const ucfg::State& state, const Args& args) {
+bool open_window(const char* title, const ucfg::State& state, const Args& args, bool blended) {
     usys::WmCreate req{};
     // The 640 x 400 picture (state.cfg's size, --size, or the biggest whole one that fits); the texture
     // 640 x 200, each row shown twice at 1:1.
@@ -552,7 +553,9 @@ bool open_window(const char* title, const ucfg::State& state, const Args& args) 
     if (!g_pic.open(req, CLEMV_W, CLEMV_SHOWN_H, state, args, "clemens")) return false;
     g_win = g_pic.win;
     usys::WmCanvas cq{};
-    cq.w = CLEMV_W; cq.h = CLEMV_H; cq.flags = usys::WM_INDEXED4; cq.buffers = kBuffers;
+    // 4 bits a pixel, each row its 16 colours; blended, 8 (256 colours a row: the kernel's, picture.c)
+    cq.w = CLEMV_W; cq.h = CLEMV_H; cq.buffers = kBuffers;
+    cq.flags = blended ? usys::WM_INDEXED8_ROWS : usys::WM_INDEXED4;
     if (!g_pic.canvas(cq, "clemens")) return false;
     g_canvas = reinterpret_cast<u8*>(uintptr_t(cq.canvas));
     g_canvas_id = cq.canvas;
@@ -669,10 +672,10 @@ int umain(const Args& args) {
         }
     }
     Line().s("clemens: image at ").x(u32(uintptr_t(__image_start))).out();
-    clemv_blend640(blended ? 1 : 0);
+    blended = clemv_blend640(blended ? 1 : 0) != 0;     // before the canvas: it says its format
     if (blended) say("640 mode blended");
 
-    if (!open_window(title, *state, args)) return 1;
+    if (!open_window(title, *state, args, blended)) return 1;
     if (!open_sound()) { wm_destroy(g_win); return 1; }
 
     usys::AudioRing& h = g_snd.header();
