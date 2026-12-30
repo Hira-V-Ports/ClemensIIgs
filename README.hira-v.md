@@ -31,7 +31,7 @@ on the Tang and the Blackhole (2026-10-26).
 - **The Tang** (A25, RV32): held to upstream by `host/gshost.c` (below); no
   `emu/tests/` suite yet. It works on the board; its speed there is not measured.
 - **The Blackhole** (X280, RV64): first checked by hand on 2026-10-23, booting
-  `/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log).
+  `/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log). <!-- sd-compat: history -->
 
 Built with `uint32_t` as `unsigned int` (`-U__UINT32_TYPE__ ...`, the
 Makefile, for both machines): newlib's riscv32 one is `unsigned long`, the same 32 bits, but
@@ -64,7 +64,7 @@ now (`hirav/picture.c`), each text line 8 rows with the IIgs's 16 colours for th
 ## The ROMs and disks
 
 None are in the repo (`.gitignore`). In a `roms` folder
-(`/net/data/roms/iigs/`, `/sd/data/roms/iigs/`):
+(`/net/data/roms/iigs/`, `/local/disks/sys/data/roms/iigs/`):
 
 - `gs_rom_3.rom`, 256 KiB: banks $FC-$FF in order -- the FC-FD chip's 128K
   then the FE-FF chip's: `cat "Apple IIgs FC-FD ROM3 - 341-0737 - 27C1001.bin"
@@ -73,16 +73,16 @@ None are in the repo (`.gitignore`). In a `roms` folder
   Clemens supports ROM 3 only.
 - `Apple2e_Enhanced_Video.rom`, 4 KiB: the character set (the enhanced //e's,
   which is the IIgs's); also looked for in
-  `/net/data/roms/apple2/` and `/sd/data/roms/apple2/`.
+  `/net/data/roms/apple2/` and `/local/disks/sys/data/roms/apple2/`.
 
 Disks in a `disks` folder (`/net/data/assets/iigs/`,
-`/sd/data/assets/iigs/`): `.2mg`, `.po`, `.woz`
+`/local/disks/sys/data/assets/iigs/`): `.2mg`, `.po`, `.woz`
 (over 140K: a 3.5" disk; 140K: a 5.25"), `.dsk`, `.do`. `ClemensIIgs system`
 boots `system.2mg` (GS/OS 6.0.2's System disk: to the Finder in about 150
 emulated seconds, as a real floppy does). `ClemensIIgs dos33 +RUN HELLO|` types
 the text 25 s in (`|` a RETURN). Read-only for now: nothing is written back. A path to a folder
 is taken by its last name as a bare disk name, so `ClemensIIgs system` typed in
-Navigator in `/sd` (which the shell hands over as `/sd/system`, the system
+Navigator in `/local/disks/sys` (which the shell hands over as `/local/disks/sys/system`, the system
 services' folder) still finds `system.2mg` (`76f09d8`, 2026-10-23).
 
 ## Changes to the core

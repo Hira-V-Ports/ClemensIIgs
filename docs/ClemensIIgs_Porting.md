@@ -13,7 +13,7 @@ eight runs. The code and its README are in `software/ports/ClemensIIgs/`.
 **Status (2026-10-26).** Built for both machines, the Tang (A25, RV32) and the
 Blackhole (X280, RV64), and tested working on both (2026-10-26). On the
 Blackhole it was first checked by hand on 2026-10-23, booting
-`/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log). The
+`/sd/iigs/system.2mg` (`hw_platform/blackhole/docs/Porting.md`, log). The <!-- sd-compat: history -->
 figures here are the Tang's, from the emulator, not measured on the board; open
 items in §6.
 

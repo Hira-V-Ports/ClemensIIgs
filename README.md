@@ -63,9 +63,9 @@ Built for every Hira-V machine (`DYN_APPS` in Hira-V's `software/Makefile`): the
 
 The IIgs ROM 3 as one 256 KiB file, `gs_rom_3.rom` (Clemens supports ROM 3 only), and the enhanced
 //e's character set, `Apple2e_Enhanced_Video.rom`, in the settings' `roms` folders:
-`/net/data/roms/iigs/`, then `/sd/data/roms/iigs/` (the character set also in
-`/net/data/roms/apple2/`, `/sd/data/roms/apple2/`). Disk images (`.2mg`, `.po`, `.woz`, `.dsk`,
-`.do`) in the `disks` folders: `/net/data/assets/iigs/`, then `/sd/data/assets/iigs/`. None are in
+`/net/data/roms/iigs/`, then `/local/disks/sys/data/roms/iigs/` (the character set also in
+`/net/data/roms/apple2/`, `/local/disks/sys/data/roms/apple2/`). Disk images (`.2mg`, `.po`, `.woz`, `.dsk`,
+`.do`) in the `disks` folders: `/net/data/assets/iigs/`, then `/local/disks/sys/data/assets/iigs/`. None are in
 this repository (`.gitignore` keeps out `roms/` and the image formats). How to make
 `gs_rom_3.rom` from the two chip dumps is in [README.hira-v.md](README.hira-v.md).
 
@@ -90,7 +90,7 @@ ClemensIIgs --blend-640 ...  Super Hi-Res 640 mode softened, as a monitor showed
 
 ### Settings
 
-`/sd/config/ClemensIIgs/app.cfg` over `app.base.cfg`: `roms` (folders the IIgs ROM and the //e's
+`/local/disks/sys/config/ClemensIIgs/app.cfg` over `app.base.cfg`: `roms` (folders the IIgs ROM and the //e's
 character set are looked for in), `disks` (folders a bare disk name is looked for in), `ram` (KiB),
 `blend640` (`yes`/`no`), `keyboard` (`positions` or `characters`, below).
 
@@ -110,7 +110,7 @@ follows the pointer.
 ### The controls
 
 The IIgs's own keys and joystick 0 are game controls (Hira-V's docs/Gamepads.md, "Clemens IIgs"), each bound to
-keys and/or a game controller's controls, in `/sd/config/ClemensIIgs/controls.cfg` over
+keys and/or a game controller's controls, in `/local/disks/sys/config/ClemensIIgs/controls.cfg` over
 `controls.base.cfg`. **Ctrl+F2** opens the Controls dialog. A key bound to a function is the
 function's, not typed.
 

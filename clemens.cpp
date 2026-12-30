@@ -29,11 +29,13 @@
 // character set: the enhanced //e's video ROM (Apple2e_Enhanced_Video.rom,
 // 4 KiB). Apple's, and not free to give away: put them in a `roms` folder.
 //
-// THE SETTINGS, /sd/config/ClemensIIgs/app.cfg over app.base.cfg (ucfg):
+// THE SETTINGS, /local/disks/sys/config/ClemensIIgs/app.cfg over app.base.cfg (ucfg):
 //
-//   roms = /sd/data/roms/iigs/     where the ROMs are; one line a folder, in order
-//   disks = /sd/data/assets/iigs/  where a bare disk name is looked for; likewise
-//   ram = 4096                     the IIgs's memory in KiB (1024-8192, in 64s)
+//   roms = /local/disks/sys/data/roms/iigs/     where the ROMs are; one line a folder, in order
+//                                               unset: roms/iigs/ in each data folder (SYS_DIR)
+//   disks = /local/disks/sys/data/assets/iigs/  where a bare disk name is looked for; likewise
+//                                               unset: assets/iigs/ in each data folder (SYS_DIR)
+//   ram = 4096                                  the IIgs's memory in KiB (1024-8192, in 64s)
 //
 // THE CLOCK. The IIgs makes 59.92 frames a second; here one a display frame
 // (60.000: 0.13% fast). Its sound, 801 samples a frame at 48 kHz, goes out
@@ -61,7 +63,7 @@
 // THE IIgs'S OWN KEYS AND ITS JOYSTICK are game controls (lib/libu/upadmap.hpp; docs/Gamepads.md
 // "Clemens IIgs"): Open Apple, Option, Control, RESET (Ctrl+Shift+RESET Control-Reset, Ctrl+Open
 // Apple+RESET a restart), and joystick 0 -- buttons 0 and 1, its four directions, its X and Y as
-// axes -- bound in /sd/config/ClemensIIgs/controls.cfg over controls.base.cfg (left Alt, right Alt,
+// axes -- bound in /local/disks/sys/config/ClemensIIgs/controls.cfg over controls.base.cfg (left Alt, right Alt,
 // left Ctrl, F12; the joystick unbound: the IIgs has a keypad of its own). Ctrl+F2 opens the
 // system's dialog for them. A key bound to one is the function's, not typed.
 //
@@ -450,11 +452,7 @@ void join(char* d, u32 cap, const char* dir, const char* name, const char* ext =
     cat(d + u::strlen(d), cap - u::strlen(d), ext);
 }
 
-ucfg::Cfg g_config;                         // /sd/config/ClemensIIgs/app[.base].cfg
-
-template <class F> void each_folder(const char* key, const char* d1, const char* d2, F&& look) {
-    if (g_config.each(key, [&](const char* dir, u32) { look(dir); }) == 0) { look(d1); look(d2); }
-}
+ucfg::Cfg g_config;                         // config/ClemensIIgs/app[.base].cfg
 
 // A ROM by one of its names, `size` bytes: in the `roms` folders, then the
 // //e's (the character set is the enhanced //e's video ROM).
@@ -470,8 +468,8 @@ u8* load_rom(const char* const* names, u32 size, const char* what) {
             else free(d);
         }
     };
-    each_folder("roms", "/net/data/roms/iigs/", "/sd/data/roms/iigs/", look);
-    if (!found) { look("/net/data/roms/apple2/"); look("/sd/data/roms/apple2/"); }
+    ucfg::each_folder(g_config, "roms", usys::DIR_DATA, "roms/iigs/", look);
+    if (!found) u::each_dir(usys::DIR_DATA, 0, "roms/apple2/", [&](const char* dir) { look(dir); return found != nullptr; });
     if (!found) Line().s("clemens: no ").s(what).s(" ROM (").s(names[0]).s(", ").d(size).s(" bytes) in the settings' roms folders").out();
     return found;
 }
@@ -487,14 +485,14 @@ bool is_file(const char* path) {
 //
 // A path to a FOLDER is taken by its last name, as a bare one: Navigator's shell
 // hands a program a word that names something in its current folder as the
-// absolute path, so "ClemensIIgs system" typed in /sd arrived as /sd/system -- the
+// absolute path, so "ClemensIIgs system" typed in /local/disks/sys arrived as /local/disks/sys/system -- the
 // system services' folder -- and was read as a disk. A folder is never a disk.
 bool find(const char* arg, char* path) {
     char base[kPath];
     if (has_slash(arg)) {
         if (is_file(arg) || !exists(arg)) { cat(path, kPath, arg); return is_file(path); }
         u32 end = u::strlen(arg);
-        while (end && arg[end - 1] == '/') --end;              // "/sd/system/" too
+        while (end && arg[end - 1] == '/') --end;              // "/local/disks/sys/system/" too
         u32 start = end;
         while (start && arg[start - 1] != '/') --start;
         u32 n = 0;
@@ -504,7 +502,7 @@ bool find(const char* arg, char* path) {
         arg = base;
     }
     bool found = false;
-    each_folder("disks", "/net/data/assets/iigs/", "/sd/data/assets/iigs/", [&](const char* dir) {
+    ucfg::each_folder(g_config, "disks", usys::DIR_DATA, "assets/iigs/", [&](const char* dir) {
         if (found) return;
         for (const char* ext : { "", ".2mg", ".po", ".woz", ".dsk", ".do", ".2MG", ".PO", ".WOZ", ".DSK" }) {
             join(path, kPath, dir, arg, ext);
@@ -616,11 +614,10 @@ int umain(const Args& args) {
         release_all();                                 // (every PC key holding none)
         char mode[16] = {};
         g_characters = g_config.get("keyboard", mode, sizeof mode) && ustr(mode) == ustr("characters");
-        static char name[96], cpath[kPath];
+        static char cpath[kPath];
         static const char* names[kFunctionCount];
         for (u32 f = 0; f < kFunctionCount; ++f) names[f] = kFunctions[f].name;
-        ucfg::app_name(args, name, sizeof name);
-        cat(cpath, kPath, "/sd/config/", name, "/controls.cfg");
+        if (!u::dir_path(usys::DIR_CONFIG, usys::DIR_APP | usys::DIR_WRITE, "controls.cfg", cpath, kPath)) cpath[0] = 0;
         g_controls = new upadmap::Input();
         g_controls->begin(cpath, names, kFunctionCount, 1);
         if (!g_controls->load()) Line().s("clemens: controls: neither ").s(cpath).s(" nor its .base.cfg").out();
